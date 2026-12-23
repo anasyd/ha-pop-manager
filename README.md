@@ -2,6 +2,10 @@
 
 Use a TECHO5 Echo Pop as a local Whistle speech recogniser and Needle conversation agent. Manage one provisioned Pop per Home Assistant instance. This is an experimental custom integration.
 
+[Screenshot walkthrough](docs/SETUP.md) · [Speaker identification plan](docs/SPEAKER_IDENTIFICATION.md)
+
+**Cactus Needle Conversation** is the name of this same integration under Add integration.
+
 ## Before installing
 
 The Pop must already run compatible TECHO5 firmware, voice workers and the restricted management command. The repository includes a restricted shell dispatcher and a [setup and staging guide](tools/README.md). Worker binaries, model weights, firmware and credentials are supplied separately by the owner. A stock Amazon speaker cannot run it. Keep your existing Assist pipeline until the new one passes the checks below.
