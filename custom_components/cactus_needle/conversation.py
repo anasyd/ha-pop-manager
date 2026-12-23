@@ -118,7 +118,7 @@ class CactusConversation(conversation.ConversationEntity):
     async def _async_handle_message(self, user_input, chat_log):
         from .manager import KEY
         manager = self.hass.data.get(KEY)
-        review = manager and (manager.tracking or manager.rules) and manager.owns(user_input)
+        review = manager and (manager.tracking or manager.rules or manager.bindings) and manager.owns(user_input)
         result = await self._route_message(user_input, chat_log, manager if review else None)
         if review and manager.tracking:
             speech = result.response.speech.get("plain", {}).get("speech", "")
@@ -134,6 +134,17 @@ class CactusConversation(conversation.ConversationEntity):
                     k: v for k, v in self._timer_questions.items() if v[0] > now
                 }
                 pending = self._timer_questions.pop(key, None)
+                if pending and pending[2]=="binding":
+                    from .manager import normal
+                    from .voice_actions import execute
+                    heard, spec, label = pending[3]
+                    if (not manager or manager.bindings.get(heard)!=spec or
+                            normal(user_input.text) not in {"yes","yes please","confirm","go ahead"}):
+                        return _response(user_input, "Cancelled.")
+                    try:
+                        return _response(user_input,await execute(self.hass,user_input,spec,label))
+                    except ValueError as exc:
+                        return _response(user_input,str(exc))
                 if pending and pending[2]=="correction":
                     from .manager import normal
                     from dataclasses import replace
@@ -146,6 +157,14 @@ class CactusConversation(conversation.ConversationEntity):
                 elif manager and not pending:
                     from .manager import normal
                     heard = normal(user_input.text)
+                    if spec := manager.bindings.get(heard):
+                        from .voice_actions import prepare
+                        try:
+                            label, _, _, _ = await prepare(self.hass,user_input,spec)
+                        except ValueError as exc:
+                            return _response(user_input,str(exc))
+                        self._timer_questions[key]=(now+30, [], "binding", (heard,spec,label))
+                        return _response(user_input,f"Should I {label}?",chat_log.conversation_id)
                     if target := manager.rules.get(heard):
                         self._timer_questions[key]=(now+30, [], "correction", (heard,target))
                         return _response(user_input, f"Did you mean {target}?", chat_log.conversation_id)

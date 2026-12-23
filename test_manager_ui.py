@@ -15,6 +15,15 @@ with sync_playwright() as p:
         panel.hass={callWS:async m=>{
             if(m.type!=='cactus_needle/manager')throw Error('type')
             if(m.action==='status')return {connection:'Connected',models:{needle:{actions:['restart','shell']}}}
+            if(m.action==='targets')return {targets:[
+                {entity:'button.start',identity:'btn',online:true,name:'Start dishwasher',choices:{press:'Press'}},
+                {entity:'light.desk',identity:'desk',online:true,name:'Desk',choices:{turn_on:'On',brightness:'Brightness'}}]}
+            if(m.action==='bind'){
+                if(m.revision!==saved.revision)throw Error('revision')
+                saved.bindings={[m.heard]:{...m,label:m.operation+' '+m.entity}}
+                saved.revision++
+            }
+            if(m.action==='unbind'){saved.bindings={};saved.revision++}
             if(m.action==='save'){
                 if(m.revision!==saved.revision)throw Error('revision')
                 Object.assign(saved,{revision:m.revision+1,vocabulary:m.vocabulary,fallback:m.fallback})
@@ -47,6 +56,9 @@ with sync_playwright() as p:
         page.locator("img").count() == 0
         and "<img" in page.locator("#history").inner_text()
     )
+    page.get_by_text("Link action",exact=True).click()
+    assert page.locator("#phrase").input_value() == '<img src="">'
+    page.locator("#cancelFlow").click()
     page.get_by_text("Correct",exact=True).click()
     page.get_by_label("Intended command").fill("Turn on the lamp")
     page.get_by_text("Save correction",exact=True).click()
@@ -55,8 +67,25 @@ with sync_playwright() as p:
     assert "Turn on the lamp" not in page.locator("#rules").inner_text()
     page.locator("#tracking").uncheck()
     assert not page.locator("#history").inner_text()
+    page.locator("#newFlow").click()
+    page.locator("#phrase").fill("Start dishwasher")
+    page.locator("#filter").fill("dish")
+    page.locator("#entity").select_option("button.start")
+    assert "Press" in page.locator("#preview").inner_text()
     for width in (320, 768, 1200):
         page.set_viewport_size({"width": width, "height": 740})
         assert page.locator("main").evaluate("e=>e.scrollWidth===e.clientWidth")
+    page.locator("#bind").click()
+    assert "Start dishwasher" in page.locator("#bindings").inner_text()
+    page.locator("#bindings").get_by_text("Edit").click()
+    page.locator("#entity").select_option("light.desk")
+    page.locator("#operation").select_option("brightness")
+    page.locator("#level").fill("101")
+    assert page.locator("#bind").is_disabled()
+    page.locator("#level").fill("25")
+    assert "25%" in page.locator("#preview").inner_text()
+    page.locator("#cancelFlow").click()
+    page.get_by_text("Remove action").click()
+    assert not page.locator("#bindings").inner_text()
     browser.close()
     print("Pop Manager UI passed")

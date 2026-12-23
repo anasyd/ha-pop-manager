@@ -41,6 +41,30 @@ section{margin-top:20px}
 .review form{display:grid;gap:10px}
 .review .links[hidden],.review form[hidden]{display:none}
 @media(max-width:680px){.grid{grid-template-columns:1fr}.wrap{padding:16px 12px 72px}article{padding:16px}}
+
+#flows{margin-top:16px}
+#flows [hidden]{display:none}
+#flows p{margin-top:5px}
+#flows .board{display:grid;grid-template-columns:1fr 26px 1.2fr 26px 1fr;align-items:stretch;margin:16px -8px 10px;padding:20px 10px;border-radius:14px;background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/15px 15px,var(--primary-background-color,#f4f7fb)}
+#flows fieldset{margin:0;min-width:0;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--card-background-color,#fff);box-shadow:0 2px 6px #00000008}
+#flows fieldset b{display:flex;align-items:center;gap:8px}
+#flows fieldset ha-icon{padding:6px;--mdc-icon-size:18px}
+#flows .wire{align-self:center;height:2px;position:relative;background:var(--accent)}
+#flows .wire:before,#flows .wire:after{content:'';position:absolute;top:-3px;left:-4px;background:var(--accent);border-radius:100%;width:8px;height:8px}
+#flows .wire:after{left:auto;right:-4px}
+#flows input,#flows select{display:block;box-sizing:border-box;height:42px;width:100%;min-width:0;color:inherit;font:inherit;border:1px solid var(--line);background:var(--card-background-color,#fff);border-radius:9px;padding:0 9px;margin:12px 0 6px;cursor:text}
+#flows select{cursor:pointer}
+#flows .binding{border-top:1px solid var(--line);padding-top:10px;margin-top:10px;overflow-wrap:anywhere}
+#flows .binding>div:first-child{flex:1;min-width:120px}
+#flows small{display:block;overflow-wrap:anywhere}
+#preview{margin:8px 0 16px;overflow-wrap:anywhere;color:var(--primary-text-color)}
+#flows button:not(.primary){background:var(--soft)}
+@media(max-width:850px){
+ #flows .board{grid-template-columns:1fr;grid-template-rows:auto 22px auto 22px auto}
+ #flows .wire{justify-self:center;width:2px;height:100%}
+ #flows .wire:before,#flows .wire:after{top:-4px;left:-3px}
+ #flows .wire:after{top:auto;bottom:-4px}
+}
 </style>
 <main>
 <header><button id="menu" aria-label="Menu"><ha-icon icon="mdi:menu"></ha-icon></button><h1>Pop Manager</h1></header>
@@ -53,6 +77,31 @@ section{margin-top:20px}
 <div class="actions" id="${m}-actions"></div>
 </article>`).join('')}</div>
 <p style="margin-top:10px">Only available model actions appear here. Updates require a reviewed package staged locally. Keep the previous version for rollback.</p>
+
+<article id="flows">
+<div class="row"><h2>Voice actions</h2><button class="primary" id="newFlow">+ New action</button></div>
+<p>Connect a phrase to one control or run a Home Assistant script for several steps.</p>
+<form id="designer" hidden>
+<div class="board">
+<fieldset><b><ha-icon icon="mdi:microphone-outline"></ha-icon>When I say</b>
+<input id="phrase" maxlength="256" required placeholder="Start the dishwasher" aria-label="Spoken phrase">
+<small>Use a full phrase. The Pop asks before running it.</small></fieldset>
+<span class="wire"></span>
+<fieldset><b><ha-icon icon="mdi:devices"></ha-icon>Control</b>
+<input id="filter" type="search" aria-label="Filter entities" placeholder="Find a device or script">
+<select id="entity" aria-label="Target entity" required></select>
+<small id="entityHint"></small></fieldset>
+<span class="wire"></span>
+<fieldset><b><ha-icon icon="mdi:lightning-bolt-outline"></ha-icon>Then do</b>
+<select id="operation" aria-label="Action" required></select>
+<select hidden id="choice" aria-label="Option"></select>
+<input hidden id="level" aria-label="Brightness percent" type="number" min="1" max="100" step="1" value="50">
+<small id="verbHint"></small></fieldset>
+</div>
+<div id="preview" role="status"></div>
+<div class="row"><small>Saving never operates a device.</small><div><button type="button" id="cancelFlow">Cancel</button> <button class="primary" id="bind" disabled>Save action</button></div></div>
+</form><div id="bindings"></div>
+</article>
 <div class="grid">
 <article><h2>Household vocabulary</h2><p>Give Whistle one name or phrase per line. These hints help transcription. They don’t create new actions.</p>
 <textarea id="vocab" aria-label="Household vocabulary" placeholder="palak&#10;chai&#10;Al Mulk" rows="7" disabled></textarea>
@@ -75,6 +124,23 @@ class PopManager extends HTMLElement {
     super()
     this.attachShadow({mode:'open'}).innerHTML=markup
     const $=this.$=id=>this.shadowRoot.getElementById(id)
+    $('newFlow').onclick=()=>this.design('')
+    $('cancelFlow').onclick=()=>{$('designer').hidden=true}
+    $('designer').onsubmit=e=>{
+      e.preventDefault()
+      this.task(async()=>{
+        if(this.edited)throw Error('Save or discard vocabulary edits first.')
+        const spec=this.spec()
+        if(!spec)throw Error('Choose an available action.')
+        this.draw(await this.api('bind',{...spec,heard:$('phrase').value,previous:this.previous,revision:this.flowRevision}))
+        $('designer').hidden=true
+        this.notice('Saved. Say the phrase and confirm to run it.')
+      })
+    }
+    $('filter').oninput=()=>this.showTargets()
+    $('entity').onchange=()=>this.operations()
+    $('operation').onchange=()=>this.options()
+    for(const id of ['phrase','level','choice'])$(id).oninput=()=>this.preview()
     $('menu').onclick=()=>this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}))
     $('refresh').onclick=()=>this.refresh()
     $('undo').onclick=()=>this.reset()
@@ -183,6 +249,63 @@ class PopManager extends HTMLElement {
     $('refresh').disabled=this.running
     this.shadowRoot.querySelectorAll('.actions button').forEach(b=>b.disabled=this.running)
   }
+  design(phrase,existing=null){
+    this.task(async()=>{
+      const $=this.$
+      if(!this.saved||this.edited)throw Error('Finish your current edits first.')
+      const {targets}=await this.api('targets')
+      this.targets=targets
+      this.previous=existing?phrase:''
+      this.flowRevision=this.saved.revision
+      $('designer').reset()
+      $('designer').hidden=false
+      $('phrase').value=phrase
+      this.showTargets(existing)
+      $('phrase').focus()
+      $('designer').scrollIntoView({block:'nearest'})
+    })
+  }
+  showTargets(existing){
+    const $=this.$
+    const query=$('filter').value.trim().toLowerCase()
+    const rows=this.targets.filter(x=>(x.name+' '+x.entity).toLowerCase().includes(query))
+    $('entity').replaceChildren(new Option(rows.length?'Choose a control':'No matching controls',''),
+      ...rows.map(x=>new Option(x.name+' · '+x.entity+(x.online?'':' (offline)'),x.entity)))
+    if(existing)$('entity').value=existing.entity
+    this.operations(existing)
+  }
+  operations(existing){
+    const $=this.$
+    const t=this.picked=this.targets.find(x=>x.entity===$('entity').value)
+    $('entityHint').textContent=t?t.entity+(t.online?'':' · Offline'):'Only supported entities exposed to Assist appear here.'
+    const choices=Object.entries(t?.choices||{})
+    $('operation').replaceChildren(new Option('Choose an action',''),...choices.map(([k,v])=>new Option(v,k)))
+    if(existing)$('operation').value=existing.operation
+    else if(choices.length===1)$('operation').value=choices[0][0]
+    this.options(existing)
+  }
+  options(existing){
+    const $=this.$,op=$('operation').value
+    $('choice').hidden=$('choice').disabled=op!=='select_option'
+    $('level').hidden=$('level').disabled=op!=='brightness'
+    $('choice').replaceChildren(new Option('Choose an option',''),...(this.picked?.options||[]).map(v=>new Option(v,v)))
+    if(existing&&op==='select_option')$('choice').value=existing.value
+    $('level').value=existing&&op==='brightness'?existing.value:'50'
+    $('verbHint').textContent=op==='brightness'?'Brightness from 1 to 100%':op==='turn_on'?'Power and cycle start can be separate controls.':''
+    this.preview()
+  }
+  spec(){
+    const $=this.$,operation=$('operation').value,t=this.picked
+    if(!t||!operation||!$('phrase').value.trim())return null
+    const value=operation==='brightness'?$('level').value:operation==='select_option'?$('choice').value:''
+    if(operation==='brightness'&&(!value||!$('level').checkValidity())||operation==='select_option'&&!value)return null
+    return {identity:t.identity,entity:t.entity,operation,value}
+  }
+  preview(){
+    const $=this.$,s=this.spec()
+    $('bind').disabled=!s
+    $('preview').textContent=s?'“'+$('phrase').value.trim()+'” → Confirm → '+this.picked.choices[s.operation]+' · '+this.picked.name+(s.value?' · '+s.value+(s.operation==='brightness'?'%':''):''):'Choose a phrase, control and action to preview.'
+  }
   review(data){
     const make=(tag,text,cls='')=>{
       const el=document.createElement(tag)
@@ -197,8 +320,17 @@ class PopManager extends HTMLElement {
     const action=(name,props)=>this.task(async()=>{
       if(this.edited&&name!=='dismiss')throw Error('Save or discard your vocabulary edits first.')
       this.draw(await this.api(name,{revision:this.saved.revision,...props}))
-      this.notice({teach:'Correction saved. No action was run.',forget:'Correction removed.',dismiss:'Dismissed.'}[name])
+      this.notice({teach:'Correction saved. No action was run.',unbind:'Voice action removed.',forget:'Correction removed.',dismiss:'Dismissed.'}[name])
     })
+    const bindings=this.$('bindings')
+    bindings.replaceChildren(...Object.entries(data.bindings||{}).map(([phrase,spec])=>{
+      const row=make('div','','row binding'),desc=make('div')
+      desc.append(make('strong',phrase),make('small',spec.label+' · '+spec.entity))
+      row.append(desc,button('Edit',()=>this.design(phrase,spec)),button('Remove action',()=>{
+        if(confirm('Remove “'+phrase+'”?'))action('unbind',{previous:phrase})
+      }))
+      return row
+    }))
     const history=this.$('history'),rules=this.$('rules')
     const old=new Map([...history.children].map(row=>[row.dataset.id,row]))
     const nodes=(data.history||[]).map(item=>{
@@ -209,6 +341,7 @@ class PopManager extends HTMLElement {
       const links=make('div','','links'), form=make('form')
       form.hidden=true
       if(item.editable){
+        links.append(button('Link action',()=>this.design(item.text)))
         const input=make('input')
         input.autocomplete='off';input.required=true;input.maxLength=256
         input.setAttribute('aria-label','Intended command')
@@ -245,7 +378,7 @@ class PopManager extends HTMLElement {
       this.reset()
     }
     $('tracking').checked=data.tracking
-    const sig=JSON.stringify([data.tracking,data.history,data.rules])
+    const sig=JSON.stringify([data.tracking,data.history,data.rules,data.bindings])
     if(sig!==this.reviewSig){
       this.reviewSig=sig
       this.review(data)

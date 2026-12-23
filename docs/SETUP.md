@@ -65,3 +65,20 @@ Repeat the misheard phrase. The assistant asks for confirmation before routing t
 ![Saved correction with a Remove button](images/08-saved.png)
 
 Turning off activity clears the temporary rows. Stored corrections persist until removed. Home Assistant Recorder has separate retention settings.
+
+## 9. Teach a new action
+
+Use **Correct** for a misheard command that already works. For a different name for an existing control, try an [Assist alias](https://www.home-assistant.io/voice_control/aliases/). Use **Voice actions** to give an entire phrase a specific meaning on the paired Pop.
+
+1. In Home Assistant, check which control actually performs the task. A dishwasher power switch may only turn on its display. Look for a cycle start button or create a script with the required program and checks. Expose the intended control to Assist.
+2. Open **Pop Manager → Voice actions → + New action**. You can leave activity tracking off. Alternatively choose **Link action** beside a recent request.
+3. Enter the complete phrase, search for the control and select the action. Review the preview. **Save action** stores the mapping without operating the device.
+
+![Simulated dishwasher start button in the voice action editor](images/09-action.png)
+
+4. Say the saved phrase on the paired speaker. When Cactus Needle receives it, it asks for confirmation. Say “yes” within 30 seconds in the same conversation. Say “no” to cancel. A sent request does not establish that a cycle started.
+5. Use **Edit** or **Remove action** to maintain mappings. They persist when tracking is off. Anyone speaking to this Pop can confirm a saved action. Only expose scripts and controls suitable for household voice use.
+
+The editor supports switches, input booleans, lights, fans, buttons, input buttons, scenes, scripts and option selectors, subject to exposure and capabilities. Brightness and selector values are fixed per mapping. Use a script for multiple steps. The editor checks the entity again before calling it. If the device was replaced, reselect its control.
+
+Match the complete wording, including “the” if used. Capitalisation, extra spaces and trailing periods, question marks and exclamation marks are ignored. A built-in Assist command handled before Cactus Needle will not reach these mappings. Prefer a distinctive phrase such as “run the evening wash”.

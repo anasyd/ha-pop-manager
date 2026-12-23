@@ -38,3 +38,5 @@ To roll back, select the previous assistant on the Pop, remove this integration 
 Run `python3 -m unittest test_manager_config test_pop_manager` for the configuration and dispatcher contracts. In a Home Assistant Python environment with the manifest dependencies, run `python3 test_manager.py` and `python3 test_pop_whistle.py`. The panel test uses Playwright with Chromium via `python3 test_manager_ui.py`. These tests use fixtures. Verify actual pairing, speech and model compatibility on a test speaker before relying on the installation.
 
 [Open the custom repository in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=anasyd&repository=ha-pop-manager&category=integration)
+
+See [Teach a new action](docs/SETUP.md#9-teach-a-new-action) for the command review branch’s visual phrase editor.

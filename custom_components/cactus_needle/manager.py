@@ -49,6 +49,7 @@ class Manager:
         self.tracking = False
         self.revision = 0
         self.rules = {}
+        self.bindings = {}
 
     @callback
     def track(self, enabled):
@@ -75,9 +76,12 @@ class Manager:
                 status=outcome(reply,follow_up), at=datetime.now(timezone.utc).isoformat(),
             ))
 
-    async def persist(self, vocab, fallback, rules):
+    async def persist(self, vocab, fallback, rules, bindings=None):
+        if bindings is None:
+            bindings = self.bindings
         await self.store.async_save(dict(vocabulary=vocab, fallback=fallback,
-                                         revision=self.revision+1, rules=rules))
+                                         revision=self.revision+1, rules=rules, bindings=bindings))
+        self.bindings = bindings
         self.rules = rules
         self.revision += 1
 
@@ -90,6 +94,7 @@ class Manager:
             revision=self.revision,
             tracking=self.tracking,
             rules=dict(self.rules),
+            bindings=dict(self.bindings),
             history=list(self.history),
         )
 
@@ -101,6 +106,35 @@ class Manager:
         if self.lock.locked():
             raise ValueError("A change is in progress. Try again shortly.")
         async with self.lock:
+            if action == "targets":
+                from .voice_actions import catalog
+                return {"targets":catalog(self.hass)}
+            if action in ("bind","unbind"):
+                from .voice_actions import resolve
+                if msg.get("revision") != self.revision:
+                    raise ValueError("Settings changed. Refresh before saving.")
+                bindings = dict(self.bindings)
+                previous = msg.get("previous","")
+                if previous:
+                    if previous not in bindings:
+                        raise ValueError("This mapping has already changed.")
+                    bindings.pop(previous)
+                if action=="bind":
+                    heard = normal(msg.get("heard",""))
+                    if (not heard or len(heard)>256 or not heard.isprintable() or
+                        heard in ("yes","confirm","no","yes please","cancel","stop","go ahead","never mind")):
+                        raise ValueError("Use a complete voice command.")
+                    if heard in bindings or heard in self.rules:
+                        raise ValueError("This phrase already has a mapping or correction.")
+                    if len(bindings)>=100:
+                        raise ValueError("Remove an old mapping first.")
+                    spec = {k:msg.get(k,"") for k in ("entity","identity","operation","value")}
+                    label, _, _, _ = resolve(self.hass,spec)
+                    bindings[heard] = dict(spec,label=label)
+                elif not previous:
+                    raise ValueError("Choose a mapping to remove.")
+                await self.persist(data["pop_manager_vocab"],data["pop_manager_fallback"],self.rules,bindings)
+                return self.snapshot()
             if action == "save":
                 if msg.get("revision") != self.revision:
                     raise ValueError(
@@ -137,6 +171,8 @@ class Manager:
                             or not normal(replacement) or normal(replacement)==heard
                             or len(replacement)>256 or not replacement.isprintable()):
                         raise ValueError("Use a different, complete command.")
+                    if heard in self.bindings:
+                        raise ValueError("Remove the voice action for this phrase first.")
                     if heard not in rules and len(rules)>=100:
                         raise ValueError("Remove an old correction first.")
                     rules[heard] = replacement
@@ -173,7 +209,12 @@ class Manager:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "cactus_needle/manager",
-        vol.Required("action"): vol.In(("view", "status", "save", "track", "teach", "dismiss", "forget", *ACTIONS)),
+        vol.Required("action"): vol.In(("view", "status", "save", "track", "teach", "dismiss", "forget", "targets", "bind", "unbind", *ACTIONS)),
+        vol.Optional("previous"): vol.All(str, vol.Length(max=256)),
+        vol.Optional("entity"): vol.All(str, vol.Length(max=256)),
+        vol.Optional("identity"): vol.All(str, vol.Length(max=256)),
+        vol.Optional("operation"): vol.All(str, vol.Length(max=256)),
+        vol.Optional("value"): vol.All(str, vol.Length(max=256)),
         vol.Optional("row"): vol.All(str, vol.Length(max=32)),
         vol.Optional("heard"): vol.All(str, vol.Length(max=256)),
         vol.Optional("replacement"): vol.All(str, vol.Length(max=256)),
@@ -200,7 +241,7 @@ async def command(hass, connection, msg):
     except ValueError as exc:
         message = (
             str(exc)
-            if msg["action"] in ("save", "track", "teach", "dismiss", "forget")
+            if msg["action"] in ("save", "track", "teach", "dismiss", "forget", "bind", "unbind")
             else "Operation unavailable. Check the model status."
         )
         connection.send_error(msg["id"], "invalid_request", message)
@@ -225,6 +266,7 @@ async def async_setup(hass, entry):
         hass.data[KEY + ".registered"] = True
     manager = Manager(hass, entry.runtime_data.mac)
     settings = await manager.store.async_load() or {}
+    manager.bindings = settings.get("bindings", {})
     manager.rules = settings.get("rules", {})
     manager.revision = settings.get("revision", 0)
     hass.data["pop_manager_vocab"] = settings.get(
@@ -237,7 +279,7 @@ async def async_setup(hass, entry):
         "cactus-pop-manager",
         sidebar_title="Pop Manager",
         sidebar_icon="mdi:speaker-wireless",
-        module_url=JS + "?v=2",
+        module_url=JS + "?v=3",
         require_admin=True,
     )
     hass.data[KEY] = manager
