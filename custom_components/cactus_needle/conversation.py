@@ -116,6 +116,16 @@ class CactusConversation(conversation.ConversationEntity):
         await super().async_will_remove_from_hass()
 
     async def _async_handle_message(self, user_input, chat_log):
+        from .manager import KEY
+        manager = self.hass.data.get(KEY)
+        review = manager and (manager.tracking or manager.rules) and manager.owns(user_input)
+        result = await self._route_message(user_input, chat_log, manager if review else None)
+        if review and manager.tracking:
+            speech = result.response.speech.get("plain", {}).get("speech", "")
+            manager.record(user_input.text, speech, result.continue_conversation)
+        return result
+
+    async def _route_message(self, user_input, chat_log, manager):
         async with self._lock:
             try:
                 key = (chat_log.conversation_id, user_input.device_id, user_input.context.user_id)
@@ -124,6 +134,21 @@ class CactusConversation(conversation.ConversationEntity):
                     k: v for k, v in self._timer_questions.items() if v[0] > now
                 }
                 pending = self._timer_questions.pop(key, None)
+                if pending and pending[2]=="correction":
+                    from .manager import normal
+                    from dataclasses import replace
+                    heard, target = pending[3]
+                    if (not manager or manager.rules.get(heard)!=target or
+                            normal(user_input.text) not in {"yes", "yes please", "confirm", "go ahead"}):
+                        return _response(user_input, "Cancelled.")
+                    user_input = replace(user_input, text=target)
+                    pending = None
+                elif manager and not pending:
+                    from .manager import normal
+                    heard = normal(user_input.text)
+                    if target := manager.rules.get(heard):
+                        self._timer_questions[key]=(now+30, [], "correction", (heard,target))
+                        return _response(user_input, f"Did you mean {target}?", chat_log.conversation_id)
                 retrying = bool(pending and pending[2] == "repeat")
                 if retrying:
                     pending = None

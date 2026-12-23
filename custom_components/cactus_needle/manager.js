@@ -31,6 +31,15 @@ section{margin-top:20px}
 #notice.error{color:var(--error-color,#bc3636)}
 #history div{border-top:1px solid var(--line);padding:10px 0;white-space:pre-wrap}
 #history small{display:block}
+.wide{grid-column:1/-1}
+#history .review,#rules .review{border-top:1px solid var(--line);padding:14px 0;display:grid;gap:6px}
+#history .review small.warn {color:var(--warning-color,#a36007)}
+.review .links{display:flex;flex-wrap:wrap;gap:6px;padding:0!important;border:0!important}
+.review button{background:var(--soft)}
+.review button.primary{background:var(--accent)}
+.review input{background:var(--primary-background-color);color:inherit;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;height:44px;font:inherit;cursor:text}
+.review form{display:grid;gap:10px}
+.review .links[hidden],.review form[hidden]{display:none}
 @media(max-width:680px){.grid{grid-template-columns:1fr}.wrap{padding:16px 12px 72px}article{padding:16px}}
 </style>
 <main>
@@ -52,10 +61,13 @@ section{margin-top:20px}
 <p>Requires a local Wyoming Whisper service in Home Assistant.</p>
 <section class="row"><button class="primary" id="save" disabled>Save settings</button><small id="dirty"></small></section>
 </article>
-<article><h2>Recent commands</h2><p>See changes to this Pop’s Last heard and Last reply sensors. Repeated phrases can be missed.</p>
+<article><h2>Recent commands</h2><p>Review this speaker’s Cactus requests and replies. Failure labels are estimates based on the reply.</p>
 <label><input id="tracking" type="checkbox" disabled>Show recent activity</label>
-<p>Shared with admins. Keeps up to 12 changes in memory until switched off or reloaded by Home Assistant. Recorder history is separate.</p>
+<p>Shared with admins. Keeps up to 12 requests in memory until switched off or reloaded by Home Assistant. Recorder history is separate.</p>
 <section id="history"></section></article>
+<article class="wide"><h2>Saved corrections</h2>
+<p>Only exact phrases match, ignoring case, extra spaces and final punctuation. The Pop asks before using a correction. Removing it restores normal handling.</p>
+<section id="rules"></section></article>
 </div></div></main>`
 
 class PopManager extends HTMLElement {
@@ -83,7 +95,9 @@ class PopManager extends HTMLElement {
   disconnectedCallback(){
     clearInterval(this.poll)
     this.poll=null
+    this.reviewSig=null
     this.$('history').replaceChildren()
+    this.$('rules').replaceChildren()
   }
   start(){
     if(!this.ha || !this.isConnected || this.poll)return
@@ -169,6 +183,61 @@ class PopManager extends HTMLElement {
     $('refresh').disabled=this.running
     this.shadowRoot.querySelectorAll('.actions button').forEach(b=>b.disabled=this.running)
   }
+  review(data){
+    const make=(tag,text,cls='')=>{
+      const el=document.createElement(tag)
+      el.className=cls
+      if(text)el.textContent=text
+      return el
+    }
+    const button=(label,fn)=>{
+      const el=make('button',label)
+      el.type='button';el.onclick=fn;return el
+    }
+    const action=(name,props)=>this.task(async()=>{
+      if(this.edited&&name!=='dismiss')throw Error('Save or discard your vocabulary edits first.')
+      this.draw(await this.api(name,{revision:this.saved.revision,...props}))
+      this.notice({teach:'Correction saved. No action was run.',forget:'Correction removed.',dismiss:'Dismissed.'}[name])
+    })
+    const history=this.$('history'),rules=this.$('rules')
+    const old=new Map([...history.children].map(row=>[row.dataset.id,row]))
+    const nodes=(data.history||[]).map(item=>{
+      if(item.id&&old.has(item.id))return old.get(item.id)
+      const row=make('div','','review')
+      row.dataset.id=item.id||''
+      row.append(make('small',(item.status||'Heard')+' · '+new Date(item.at).toLocaleTimeString(),item.status==='Possible failure'?'warn':''),make('strong',item.text),make('p',item.reply))
+      const links=make('div','','links'), form=make('form')
+      form.hidden=true
+      if(item.editable){
+        const input=make('input')
+        input.autocomplete='off';input.required=true;input.maxLength=256
+        input.setAttribute('aria-label','Intended command')
+        input.placeholder='Turn on the kitchen lights'
+        const save=make('button','Save correction','primary')
+        save.type='submit'
+        const actions=make('div','','links')
+        actions.append(save,button('Cancel',()=>{form.hidden=true;links.hidden=false;input.value=''}))
+        form.append(make('strong','What were you trying to do?'),input,make('small','Enter a command Assist already understands. This saves the phrase for all users of this Pop.'),actions)
+        form.onsubmit=e=>{e.preventDefault();action('teach',{row:item.id,replacement:input.value})}
+        links.append(button('Correct',()=>{form.hidden=false;links.hidden=true;input.focus()}))
+      }
+      links.append(button('Dismiss',()=>action('dismiss',{row:item.id})))
+      row.append(links,form)
+      return row
+    })
+    for(const child of [...history.children])if(!nodes.includes(child))child.remove()
+    if(!nodes.length)history.textContent=data.tracking?'Waiting for a request…':''
+    else{
+      if(!history.children.length)history.textContent=''
+      nodes.forEach((row,i)=>{if(history.children[i]!==row)history.insertBefore(row,history.children[i]||null)})
+    }
+    rules.replaceChildren(...Object.entries(data.rules||{}).map(([heard,replacement])=>{
+      const row=make('div','','review')
+      row.append(make('small',heard),make('strong',replacement),button('Remove',()=>action('forget',{heard})))
+      return row
+    }))
+    if(!rules.children.length)rules.textContent='No corrections yet.'
+  }
   draw(data,force=false){
     const $=this.$
     if(force||!this.saved||(!this.edited&&this.saved.revision!==data.revision)){
@@ -176,13 +245,11 @@ class PopManager extends HTMLElement {
       this.reset()
     }
     $('tracking').checked=data.tracking
-    $('history').replaceChildren(...data.history.map(item=>{
-      const row=document.createElement('div'), label=document.createElement('small')
-      label.textContent=(item.kind==='heard'?'Heard':'Reply')+' · '+new Date(item.at).toLocaleTimeString()
-      row.append(label,item.text)
-      return row
-    }))
-    if(data.tracking&&!data.history.length)$('history').textContent='Waiting for sensor changes…'
+    const sig=JSON.stringify([data.tracking,data.history,data.rules])
+    if(sig!==this.reviewSig){
+      this.reviewSig=sig
+      this.review(data)
+    }
     for(const m of models){
       const t=data.timing[m]
       $(m).textContent=Number.isFinite(t)?(t>=1000?(t/1000).toFixed(2)+' s':Math.round(t)+' ms'):'—'

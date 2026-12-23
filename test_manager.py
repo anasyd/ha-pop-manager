@@ -51,25 +51,22 @@ async def main():
     assert [c.args for c in handler.await_args_list] == [("status", "all")] * 3 + [
         ("restart", "needle")
     ]
-    event = Mock(return_value=Mock())
-    with patch.dict(
-        manager.Manager.track.__globals__,
-        _sensors=lambda h, m: {"sensor.test": "heard"},
-        async_track_state_change_event=event,
-    ):
-        await m.run(dict(action="track", enabled=True))
-        for i in range(20):
-            event.call_args.args[-1](
-                NS(
-                    time_fired=datetime.now(timezone.utc),
-                    data={
-                        "new_state": NS(state=str(i), entity_id="sensor.test"),
-                        "old_state": NS(state="prev"),
-                    },
-                )
-            )
-        assert len(m.snapshot()["history"]) == 12
-        assert not (await m.run(dict(action="track", enabled=False)))["history"]
+    await m.run(dict(action="track",enabled=True))
+    for i in range(20):
+        m.record(f"light {i}","I can’t do that.")
+    assert len(m.history)==12
+    row=m.history[0]
+    assert row["status"]=="Possible failure"
+    await m.run(dict(action="teach",row=row["id"],replacement="dim lights",revision=1))
+    assert m.rules=={"light 19":"dim lights"}
+    await m.run(dict(action="dismiss",row=m.history[0]["id"]))
+    assert len(m.history)==10
+    await m.run(dict(action="save",revision=2,vocabulary="test",fallback=False))
+    assert m.store.async_save.call_args.args[0]["rules"]==m.rules
+    await m.run(dict(action="track",enabled=False))
+    assert not m.history and m.rules
+    await m.run(dict(action="forget",heard="light 19",revision=3))
+    assert not m.rules
     print("Pop Manager settings, history and controls passed")
 
 

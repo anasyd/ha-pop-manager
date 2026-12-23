@@ -19,7 +19,9 @@ with sync_playwright() as p:
                 if(m.revision!==saved.revision)throw Error('revision')
                 Object.assign(saved,{revision:m.revision+1,vocabulary:m.vocabulary,fallback:m.fallback})
             }
-            if(m.action==='track')Object.assign(saved,{tracking:m.enabled,history:m.enabled?[{kind:'heard',text:'<img src="">',at:new Date()}]:[]})
+            if(m.action==='track')Object.assign(saved,{tracking:m.enabled,history:m.enabled?[{id:'abc',editable:true,reply:'Unable to match',text:'<img src="">',at:new Date()}]:[]})
+            if(m.action==='teach')Object.assign(saved,{rules:{test:m.replacement},revision:saved.revision+1,history:[]})
+            if(m.action==='forget')Object.assign(saved,{rules:{},revision:saved.revision+1})
             if(m.action==='restart')return {message:'Restarted'}
             return structuredClone(saved)
         }}
@@ -45,6 +47,12 @@ with sync_playwright() as p:
         page.locator("img").count() == 0
         and "<img" in page.locator("#history").inner_text()
     )
+    page.get_by_text("Correct",exact=True).click()
+    page.get_by_label("Intended command").fill("Turn on the lamp")
+    page.get_by_text("Save correction",exact=True).click()
+    assert "Turn on the lamp" in page.locator("#rules").inner_text()
+    page.get_by_text("Remove",exact=True).click()
+    assert "Turn on the lamp" not in page.locator("#rules").inner_text()
     page.locator("#tracking").uncheck()
     assert not page.locator("#history").inner_text()
     for width in (320, 768, 1200):

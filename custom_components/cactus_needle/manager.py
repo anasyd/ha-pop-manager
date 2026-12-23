@@ -1,6 +1,8 @@
 """Admin-only local Pop management panel. No command interpreter or terminal."""
 
 import asyncio
+from datetime import datetime, timezone
+from uuid import uuid4
 from collections import deque
 from pathlib import Path
 
@@ -9,7 +11,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 
 
@@ -20,18 +22,21 @@ ACTIONS = ("restart", "install", "update", "rollback")
 MODELS = ("whistle", "needle")
 
 
-def _sensors(hass, mac):
-    paired = hass.config_entries.async_entry_for_domain_unique_id("esphome", mac)
-    if not paired:
-        return {}
-    names = {"last heard": "heard", "last reply": "reply"}
-    return {
-        entity.entity_id: names[entity.original_name.lower()]
-        for entity in er.async_entries_for_config_entry(
-            er.async_get(hass), paired.entry_id
-        )
-        if entity.domain == "sensor" and (entity.original_name or "").lower() in names
-    }
+def normal(text):
+    return " ".join(text.casefold().split()).strip(" .!?")
+
+
+def outcome(reply, follow_up=False):
+    if follow_up:
+        return "Needs clarification"
+    text = normal(reply).replace("’", "'")
+    if any(term in text for term in (
+        "can't", "cannot", "couldn't", "failed", "unavailable", "didn't",
+        "not found", "not set", "don't understand", "did not", "no matching",
+        "no available", "unable to", "not permitted", "no exposed",
+    )):
+        return "Possible failure"
+    return "Replied"
 
 
 class Manager:
@@ -41,43 +46,40 @@ class Manager:
         self.store = Store(hass, 1, KEY, private=True, atomic_writes=True)
         self.history = deque(maxlen=12)
         self.lock = asyncio.Lock()
-        self.unsubscribe = None
+        self.tracking = False
         self.revision = 0
+        self.rules = {}
 
     @callback
     def track(self, enabled):
-        if self.unsubscribe:
-            self.unsubscribe()
-            self.unsubscribe = None
+        self.tracking = enabled
         if not enabled:
             self.history.clear()
-            return
-        sensors = _sensors(self.hass, self.mac)
-        if not sensors:
-            return
 
-        @callback
-        def record(event):
-            state = event.data["new_state"]
-            old = event.data["old_state"]
-            if not state or not old or old.state == state.state or not self.unsubscribe:
-                return
-            if (
-                state.state in ("", "unknown", "unavailable")
-                or old.state == "unavailable"
-            ):
-                return
-            self.history.appendleft(
-                {
-                    "kind": sensors[state.entity_id],
-                    "text": state.state[:256],
-                    "at": event.time_fired.isoformat(),
-                }
-            )
+    def owns(self, request):
+        paired = self.hass.config_entries.async_entry_for_domain_unique_id("esphome", self.mac)
+        if not paired:
+            return False
+        device_id = request.device_id
+        if not device_id and getattr(request, "satellite_id", None):
+            entity = er.async_get(self.hass).async_get(request.satellite_id)
+            device_id = entity.device_id if entity else None
+        device = dr.async_get(self.hass).async_get(device_id) if device_id else None
+        return bool(device and paired.entry_id in device.config_entries)
 
-        self.unsubscribe = async_track_state_change_event(
-            self.hass, list(sensors), record
-        )
+    def record(self, text, reply, follow_up=False):
+        if self.tracking:
+            self.history.appendleft(dict(
+                id=uuid4().hex, text=text[:256], reply=reply[:512],
+                editable=len(text)<=256 and not follow_up,
+                status=outcome(reply,follow_up), at=datetime.now(timezone.utc).isoformat(),
+            ))
+
+    async def persist(self, vocab, fallback, rules):
+        await self.store.async_save(dict(vocabulary=vocab, fallback=fallback,
+                                         revision=self.revision+1, rules=rules))
+        self.rules = rules
+        self.revision += 1
 
     def snapshot(self):
         data = self.hass.data
@@ -86,7 +88,8 @@ class Manager:
             fallback=data["pop_manager_fallback"],
             timing=data.get("pop_manager_timings", {}),
             revision=self.revision,
-            tracking=bool(self.unsubscribe),
+            tracking=self.tracking,
+            rules=dict(self.rules),
             history=list(self.history),
         )
 
@@ -111,21 +114,41 @@ class Manager:
                         "Use up to 8192 bytes of plain text with line breaks."
                     )
                 fallback = msg["fallback"]
-                await self.store.async_save(
-                    dict(
-                        vocabulary=vocab, fallback=fallback, revision=self.revision + 1
-                    )
-                )
+                await self.persist(vocab, fallback, self.rules)
                 data["pop_manager_vocab"] = vocab
                 data["pop_manager_fallback"] = fallback
-                self.revision += 1
                 return self.snapshot()
             if action == "track":
                 self.track(msg["enabled"])
-                if msg["enabled"] and not self.unsubscribe:
-                    raise ValueError(
-                        "Pair this Pop and enable Last heard and Last reply in ESPHome first."
-                    )
+                return self.snapshot()
+            if action in ("dismiss", "teach", "forget"):
+                rules = dict(self.rules)
+                if action in ("dismiss", "teach"):
+                    row = next((r for r in self.history if r["id"] == msg.get("row")), None)
+                    if not row:
+                        raise ValueError("That command is no longer in recent activity.")
+                    if action == "dismiss":
+                        self.history.remove(row)
+                        return self.snapshot()
+                    heard = normal(row["text"])
+                    replacement = msg.get("replacement","").strip()
+                    if (not row["editable"] or not heard or len(heard)>256
+                            or heard in {"yes","no","stop","cancel","confirm","never mind","go ahead"}
+                            or not normal(replacement) or normal(replacement)==heard
+                            or len(replacement)>256 or not replacement.isprintable()):
+                        raise ValueError("Use a different, complete command.")
+                    if heard not in rules and len(rules)>=100:
+                        raise ValueError("Remove an old correction first.")
+                    rules[heard] = replacement
+                else:
+                    if msg.get("heard") not in rules:
+                        raise ValueError("Correction already removed.")
+                    rules.pop(msg["heard"])
+                if msg.get("revision")!=self.revision:
+                    raise ValueError("Settings changed. Refresh and try again.")
+                await self.persist(data["pop_manager_vocab"], data["pop_manager_fallback"], rules)
+                if action == "teach" and row in self.history:
+                    self.history.remove(row)
                 return self.snapshot()
             handler = data.get("pop_manager_action")
             if not handler:
@@ -150,7 +173,10 @@ class Manager:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "cactus_needle/manager",
-        vol.Required("action"): vol.In(("view", "status", "save", "track", *ACTIONS)),
+        vol.Required("action"): vol.In(("view", "status", "save", "track", "teach", "dismiss", "forget", *ACTIONS)),
+        vol.Optional("row"): vol.All(str, vol.Length(max=32)),
+        vol.Optional("heard"): vol.All(str, vol.Length(max=256)),
+        vol.Optional("replacement"): vol.All(str, vol.Length(max=256)),
         vol.Optional("enabled"): bool,
         vol.Optional("model"): vol.In(MODELS),
         vol.Optional("vocabulary"): vol.All(str, vol.Length(max=8192)),
@@ -174,7 +200,7 @@ async def command(hass, connection, msg):
     except ValueError as exc:
         message = (
             str(exc)
-            if msg["action"] in ("save", "track")
+            if msg["action"] in ("save", "track", "teach", "dismiss", "forget")
             else "Operation unavailable. Check the model status."
         )
         connection.send_error(msg["id"], "invalid_request", message)
@@ -199,6 +225,7 @@ async def async_setup(hass, entry):
         hass.data[KEY + ".registered"] = True
     manager = Manager(hass, entry.runtime_data.mac)
     settings = await manager.store.async_load() or {}
+    manager.rules = settings.get("rules", {})
     manager.revision = settings.get("revision", 0)
     hass.data["pop_manager_vocab"] = settings.get(
         "vocabulary", hass.data.get("pop_manager_vocab", "")
@@ -210,7 +237,7 @@ async def async_setup(hass, entry):
         "cactus-pop-manager",
         sidebar_title="Pop Manager",
         sidebar_icon="mdi:speaker-wireless",
-        module_url=JS + "?v=1",
+        module_url=JS + "?v=2",
         require_admin=True,
     )
     hass.data[KEY] = manager
