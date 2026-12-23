@@ -1,0 +1,27 @@
+{
+  "domain": "cactus_needle",
+  "name": "Cactus Needle Conversation",
+  "codeowners": [
+    "@anasyd"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "assist_pipeline",
+    "conversation",
+    "frontend",
+    "http",
+    "panel_custom",
+    "stt",
+    "websocket_api",
+    "zeroconf"
+  ],
+  "documentation": "https://github.com/anasyd/ha-pop-manager",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/anasyd/ha-pop-manager/issues",
+  "requirements": [
+    "asyncssh==2.24.1"
+  ],
+  "single_config_entry": true,
+  "version": "0.2.0"
+}

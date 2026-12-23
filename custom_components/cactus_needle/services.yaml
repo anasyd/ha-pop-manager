@@ -1,0 +1,29 @@
+edit_reminder:
+  name: Edit Echo Pop reminder
+  description: Replace a one-off reminder after checking its current schedule.
+  fields:
+    id:
+      name: Reminder ID
+      required: true
+      selector:
+        text:
+    expected:
+      name: Original scheduled timestamp
+      required: true
+      selector:
+        text:
+    title:
+      name: Reminder text
+      required: true
+      selector:
+        text:
+    date:
+      name: New date
+      required: true
+      selector:
+        date:
+    time:
+      name: New time (HH:MM)
+      required: true
+      selector:
+        text:

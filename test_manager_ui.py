@@ -1,0 +1,54 @@
+"""Browser smoke test against a mock authenticated HA connection."""
+
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    page = browser.new_page(viewport=dict(width=320, height=760))
+    page.add_script_tag(
+        path=str(Path(__file__).parent / "custom_components/cactus_needle/manager.js")
+    )
+    page.evaluate("""()=>{
+        const panel=document.createElement('cactus-pop-manager')
+        const saved={vocabulary:'chai',fallback:false,revision:0,history:[],timing:{needle:1000}}
+        panel.hass={callWS:async m=>{
+            if(m.type!=='cactus_needle/manager')throw Error('type')
+            if(m.action==='status')return {connection:'Connected',models:{needle:{actions:['restart','shell']}}}
+            if(m.action==='save'){
+                if(m.revision!==saved.revision)throw Error('revision')
+                Object.assign(saved,{revision:m.revision+1,vocabulary:m.vocabulary,fallback:m.fallback})
+            }
+            if(m.action==='track')Object.assign(saved,{tracking:m.enabled,history:m.enabled?[{kind:'heard',text:'<img src="">',at:new Date()}]:[]})
+            if(m.action==='restart')return {message:'Restarted'}
+            return structuredClone(saved)
+        }}
+        document.body.style.margin='0'
+        document.body.append(panel)
+    }""")
+    assert page.locator("#needle").inner_text() == "1.00 s"
+    assert page.locator(".actions button").count() == 1
+    page.on("dialog", lambda d: d.accept())
+    page.locator(".actions button").click()
+    assert page.locator("#notice").inner_text() == "Restarted"
+    page.locator("#vocab").fill("ß" * 4100)
+    assert page.locator("#save").is_disabled()
+    page.locator("#vocab").fill("abc\nxyz")
+    page.locator("#fallback").check()
+    page.locator("#save").click()
+    assert page.locator("#notice").inner_text() == "Saved for the next request."
+    page.locator("#vocab").fill("discard me")
+    page.locator("#undo").click()
+    assert page.locator("#vocab").input_value() == "abc\nxyz"
+    page.locator("#tracking").check()
+    assert (
+        page.locator("img").count() == 0
+        and "<img" in page.locator("#history").inner_text()
+    )
+    page.locator("#tracking").uncheck()
+    assert not page.locator("#history").inner_text()
+    for width in (320, 768, 1200):
+        page.set_viewport_size({"width": width, "height": 740})
+        assert page.locator("main").evaluate("e=>e.scrollWidth===e.clientWidth")
+    browser.close()
+    print("Pop Manager UI passed")

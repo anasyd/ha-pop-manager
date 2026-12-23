@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Echo Pop",
+        "description": "Choose the paired TECHO5 speaker with a provisioned voice worker. Home Assistant will verify its SSH host key and request model status.",
+        "data": {"mac": "Encrypted ESPHome device"}
+      }
+    },
+    "error": {
+      "device_changed": "The pairing changed. Select the Echo Pop again.",
+      "missing_worker": "Set up the restricted worker key and pinned known_hosts file in .pop_voice first.",
+      "cannot_connect": "Could not verify the voice worker. Check the Pop’s network, SSH setting, worker key, pinned host key and status command."
+    },
+    "abort": {
+      "no_devices": "Pair your Echo Pop with ESPHome using encryption, then try again.",
+      "already_configured": "This speaker is already connected.",
+      "single_instance_allowed": "Only one Pop Manager connection is supported.",
+      "missing_mac": "The private setup file .pop_voice/mac is missing or invalid."
+    }
+  }
+}
