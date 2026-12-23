@@ -60,6 +60,29 @@ async def run():
                 assert valid
             except ValueError:
                 assert not valid
+        routine_id = "script.night"
+        states[routine_id] = N(entity_id=routine_id, name="Bedtime", state="off", attributes={})
+        hass.states.async_all = lambda domain: [s for k,s in states.items() if k.startswith(domain+'.') and hasattr(s,'entity_id')]
+        registry.name = None
+        registry.aliases = {"Sleep Mode"}
+        v.er.async_get.return_value.async_get = lambda key: registry if key==routine_id else None
+        assert "Bedtime" in await ask("Turn on sleep mode.")
+        assert "sent" in await ask("yes")
+        assert services.async_call.await_args.args == ("script","turn_on",{"entity_id":routine_id})
+        assert "Bedtime" in await ask("Run bedtime")
+        registry.aliases.clear()
+        assert "Cancelled" in await ask("no")
+        assert not v.routine(hass, "turn on sleep mode")
+        assert not v.routine(hass, "turn on bedtim")
+        assert "no reverse" in await ask("turn off bedtime")
+        states["scene.night"] = N(entity_id="scene.night",name="Bedtime",state="unknown",attributes={})
+        v.er.async_get.return_value.async_get = lambda _: registry
+        assert "More than one" in await ask("activate bedtime")
+        del states[routine_id]
+        assert "Activate" in await ask("activate bedtime")
+        exposed.return_value = False
+        assert "Cancelled" in await ask("yes")
+        assert services.async_call.await_count == 2
     print('Voice action checks passed')
 
 asyncio.run(run())

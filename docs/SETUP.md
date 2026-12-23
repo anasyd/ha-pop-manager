@@ -82,3 +82,13 @@ Use **Correct** for a misheard command that already works. For a different name 
 The editor supports switches, input booleans, lights, fans, buttons, input buttons, scenes, scripts and option selectors, subject to exposure and capabilities. Brightness and selector values are fixed per mapping. Use a script for multiple steps. The editor checks the entity again before calling it. If the device was replaced, reselect its control.
 
 Match the complete wording, including “the” if used. Capitalisation, extra spaces and trailing periods, question marks and exclamation marks are ignored. A built-in Assist command handled before Cactus Needle will not reach these mappings. Prefer a distinctive phrase such as “run the evening wash”.
+
+## 10. Run routines by name
+
+In Home Assistant go to **Settings → Automations & scenes → Scripts**. Use the built-in editor to create a script named **Bedtime** with the actions you want. Expose the script to Assist and add **Sleep Mode** as an entity alias. No extra editor is required.
+
+On the paired speaker, say “turn on sleep mode”, “activate bedtime” or “run bedtime”. When Cactus Needle handles the request it asks for confirmation. Answer “yes” within 30 seconds. The routine name or alias must match exactly. If two controls share a name, use a unique alias. Pop Manager also searches these aliases when you link a phrase. A saved mapping or correction takes priority over automatic routine matching in Cactus Needle.
+
+Scenes work the same way. For a different phrase like “good night”, use **Voice actions → New action** or **Recent commands → Link action**. Choose the script and **Run**. If a script needs parameters, wrap it in a script that supplies those values.
+
+For an automation that listens to an input boolean, expose the helper and say “turn on sleep mode”. It must change state to trigger a state transition. Enabling an automation only arms it. For a routine you can run repeatedly, put the shared actions in a script and call it from both the automation and the Pop. Create a separate morning routine to reverse changes.

@@ -80,7 +80,7 @@ section{margin-top:20px}
 
 <article id="flows">
 <div class="row"><h2>Voice actions</h2><button class="primary" id="newFlow">+ New action</button></div>
-<p>Connect a phrase to one control or run a Home Assistant script for several steps.</p>
+<p>Say “turn on” followed by an exposed script or scene name or alias. For a custom phrase, link it to a control below.</p>
 <form id="designer" hidden>
 <div class="board">
 <fieldset><b><ha-icon icon="mdi:microphone-outline"></ha-icon>When I say</b>
@@ -268,7 +268,7 @@ class PopManager extends HTMLElement {
   showTargets(existing){
     const $=this.$
     const query=$('filter').value.trim().toLowerCase()
-    const rows=this.targets.filter(x=>(x.name+' '+x.entity).toLowerCase().includes(query))
+    const rows=this.targets.filter(x=>([x.name,x.entity,...(x.aliases||[])].join(' ')).toLowerCase().includes(query))
     $('entity').replaceChildren(new Option(rows.length?'Choose a control':'No matching controls',''),
       ...rows.map(x=>new Option(x.name+' · '+x.entity+(x.online?'':' (offline)'),x.entity)))
     if(existing)$('entity').value=existing.entity
@@ -277,7 +277,7 @@ class PopManager extends HTMLElement {
   operations(existing){
     const $=this.$
     const t=this.picked=this.targets.find(x=>x.entity===$('entity').value)
-    $('entityHint').textContent=t?t.entity+(t.online?'':' · Offline'):'Only supported entities exposed to Assist appear here.'
+    $('entityHint').textContent=t?t.entity+(t.aliases?.length?' · Also called '+t.aliases.join(', '):'')+(t.online?'':' · Offline'):'Only supported entities exposed to Assist appear here.'
     const choices=Object.entries(t?.choices||{})
     $('operation').replaceChildren(new Option('Choose an action',''),...choices.map(([k,v])=>new Option(v,k)))
     if(existing)$('operation').value=existing.operation

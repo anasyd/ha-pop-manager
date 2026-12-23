@@ -118,7 +118,7 @@ class CactusConversation(conversation.ConversationEntity):
     async def _async_handle_message(self, user_input, chat_log):
         from .manager import KEY
         manager = self.hass.data.get(KEY)
-        review = manager and (manager.tracking or manager.rules or manager.bindings) and manager.owns(user_input)
+        review = manager and manager.owns(user_input)
         result = await self._route_message(user_input, chat_log, manager if review else None)
         if review and manager.tracking:
             speech = result.response.speech.get("plain", {}).get("speech", "")
@@ -134,14 +134,23 @@ class CactusConversation(conversation.ConversationEntity):
                     k: v for k, v in self._timer_questions.items() if v[0] > now
                 }
                 pending = self._timer_questions.pop(key, None)
-                if pending and pending[2]=="binding":
+                if pending and pending[2] in ("binding", "routine"):
                     from .manager import normal
                     from .voice_actions import execute
                     heard, spec, label = pending[3]
-                    if (not manager or manager.bindings.get(heard)!=spec or
+                    if (not manager or
                             normal(user_input.text) not in {"yes","yes please","confirm","go ahead"}):
                         return _response(user_input, "Cancelled.")
                     try:
+                        if pending[2] == "routine":
+                            from .voice_actions import routine
+                            current = routine(self.hass, heard)
+                            if heard in manager.rules or heard in manager.bindings:
+                                return _response(user_input, "Cancelled.")
+                        else:
+                            current = manager.bindings.get(heard)
+                        if current != spec:
+                            return _response(user_input, "Cancelled.")
                         return _response(user_input,await execute(self.hass,user_input,spec,label))
                     except ValueError as exc:
                         return _response(user_input,str(exc))
@@ -168,6 +177,17 @@ class CactusConversation(conversation.ConversationEntity):
                     if target := manager.rules.get(heard):
                         self._timer_questions[key]=(now+30, [], "correction", (heard,target))
                         return _response(user_input, f"Did you mean {target}?", chat_log.conversation_id)
+                if manager and not pending:
+                    from .manager import normal
+                    from .voice_actions import prepare, routine
+                    phrase = normal(user_input.text)
+                    try:
+                        if action := routine(self.hass, phrase):
+                            label, _, _, _ = await prepare(self.hass, user_input, action)
+                            self._timer_questions[key] = (now + 30, [], "routine", (phrase, action, label))
+                            return _response(user_input, f"Should I {label}?", chat_log.conversation_id)
+                    except ValueError as exc:
+                        return _response(user_input, str(exc))
                 retrying = bool(pending and pending[2] == "repeat")
                 if retrying:
                     pending = None
