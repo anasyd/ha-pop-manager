@@ -200,6 +200,28 @@ class CactusConversation(conversation.ConversationEntity):
                     return _response(user_input, result)
 
                 phrase = " ".join(user_input.text.casefold().replace("’", "'").split()).strip(" .!?")
+                box=self.hass.data.get("cactus_needle.phone_outbox")
+                if box and manager and (not pending or pending[2]=="personal"):
+                    from . import personal
+                    from homeassistant.util import dt
+                    personal_pending=pending and pending[2]=="personal"
+                    try:
+                        result=personal.parse(phrase,dt.now(),box.phones,pending[3] if personal_pending else None)
+                    except ValueError:
+                        return respond("Please repeat the reminder with a valid day and time.")
+                    if result:
+                        details,prompt=result
+                        if "local" in details:
+                            basic=parse_basic("remind me "+details["local"])
+                            if not basic or basic[0]!="reminder_set":
+                                return respond("Please repeat the reminder with the time and task.")
+                            return respond(await pop_clock(self.hass,basic[0],basic[1],user_input.context))
+                        if not prompt:
+                            return respond(await agenda.save(self.hass,user_input,assistant,details))
+                        if details:
+                            self._timer_questions[key]=(now+60, [], "personal", details)
+                            return _response(user_input,prompt,chat_log.conversation_id)
+                        return respond(prompt)
                 from . import spoken_weather, reminder_edit, calendar_move
                 from . import meals
                 planning = pending and pending[2]=="meal_plan"

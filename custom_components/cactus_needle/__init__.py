@@ -18,6 +18,18 @@ async def async_setup_entry(hass, entry):
         hass.data["pop_manager_vocab"] = ""
     hass.data["pop_manager_action"] = entry.runtime_data.action
     entry.async_on_unload(lambda: hass.data.pop("pop_manager_action", None))
+    from . import personal
+    from homeassistant.helpers.start import async_at_started
+    try:
+        routes = await hass.async_add_executor_job(personal.read_routes, hints.with_name("recipients.json"))
+    except (OSError,ValueError):
+        import logging
+        logging.getLogger(__name__).warning("Cannot load recipients.json. Phone reminders disabled.")
+        routes={}
+    if routes:
+        async def ready(instance):
+            await personal.setup(instance,entry,routes)
+        entry.async_on_unload(async_at_started(hass,ready))
     await manager.async_setup(hass,entry)
     entry.async_on_unload(hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, lambda _: entry.runtime_data.close()))

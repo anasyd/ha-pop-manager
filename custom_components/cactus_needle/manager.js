@@ -65,6 +65,10 @@ section{margin-top:20px}
  #flows .wire:before,#flows .wire:after{top:-4px;left:-3px}
  #flows .wire:after{top:auto;bottom:-4px}
 }
+#phones select{font:inherit;border:1px solid var(--line);background:var(--card-background-color);color:inherit;padding:8px;border-radius:10px}
+#phones input{width:100%;margin:10px 0}
+#phones section{max-width:480px;margin-top:16px}
+#phones .row{flex-wrap:wrap}
 </style>
 <main>
 <header><button id="menu" aria-label="Menu"><ha-icon icon="mdi:menu"></ha-icon></button><h1>Pop Manager</h1></header>
@@ -114,6 +118,8 @@ section{margin-top:20px}
 <label><input id="tracking" type="checkbox" disabled>Show recent activity</label>
 <p>Shared with admins. Keeps up to 12 requests in memory until switched off or reloaded by Home Assistant. Recorder history is separate.</p>
 <section id="history"></section></article>
+<article class="wide" id="phones" hidden><h2>Phone reminders</h2>
+<p>Say “send a normal reminder to” for a one-off standard notification, or “urgently remind” before the name to send a Critical Alert. Allow Critical Alerts on the recipient’s iPhone to play sound during Do Not Disturb or silent mode.</p></article>
 <article class="wide"><h2>Saved corrections</h2>
 <p>Only exact phrases match, ignoring case, extra spaces and final punctuation. The Pop asks before using a correction. Removing it restores normal handling.</p>
 <section id="rules"></section></article>
@@ -371,7 +377,41 @@ class PopManager extends HTMLElement {
     }))
     if(!rules.children.length)rules.textContent='No corrections yet.'
   }
+  drawPhones(phones){
+    const area=this.$('phones')
+    area.hidden=!Object.keys(phones).length
+    for(const el of area.querySelectorAll('section'))if(!Object.hasOwn(phones,el.dataset.person))el.remove()
+    for(const [person,settings] of Object.entries(phones)){
+      let el=Array.from(area.querySelectorAll('section')).find(n=>n.dataset.person===person)
+      if(!el){
+        el=document.createElement('section')
+        el.dataset.person=person
+        el.innerHTML='<h3></h3><label class="row">Regular reminders<select><option value="time-sensitive">Time Sensitive</option><option value="active">Normal</option></select></label><label class="row">Critical alert volume <output></output><input type="range" min="1" max="100"></label><button class="primary" disabled>Save priority</button> <small role="status"></small>'
+        el.querySelector('h3').textContent=person[0].toUpperCase()+person.slice(1)
+        area.append(el)
+      }
+      const level=el.querySelector('input'),mode=el.querySelector('select'),save=el.querySelector('button'),status=el.querySelector('small')
+      if(!el.dirty){mode.value=settings.priority;level.value=settings.volume}
+      const show=()=>el.querySelector('output').textContent=level.value+'%'
+      show()
+      mode.onchange=level.oninput=()=>{el.dirty=true;save.disabled=false;status.textContent='Unsaved';show()}
+      save.onclick=()=>this.task(async()=>{
+        mode.disabled=level.disabled=save.disabled=true
+        status.textContent='Saving…'
+        try{
+          const result=await this.api('phone_settings',{person,priority:mode.value,volume:Number(level.value)})
+          el.dirty=false
+          this.drawPhones(result.phones)
+          status.textContent='Saved'
+        }finally{
+          mode.disabled=level.disabled=false
+          if(el.dirty){save.disabled=false;status.textContent='Could not save'}
+        }
+      })
+    }
+  }
   draw(data,force=false){
+    this.drawPhones(data.phones||{})
     const $=this.$
     if(force||!this.saved||(!this.edited&&this.saved.revision!==data.revision)){
       this.saved={revision:data.revision,vocabulary:data.vocabulary,fallback:data.fallback}

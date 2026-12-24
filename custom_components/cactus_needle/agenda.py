@@ -60,6 +60,74 @@ def period_answer(raw):
     return compact if compact in ("am", "pm") else None
 
 
+_CLOCK = (
+    r"(?:half past )?(?:noon|midnight|\d{1,2}|"
+    + "|".join(HOURS)
+    + r")(?::\d\d| (?:fifteen|thirty|forty five))?(?: o'clock)?(?: *(?:am|pm|in the morning|in the afternoon|in the evening))?"
+)
+_RANGE = re.compile(
+    rf"(?<![\w:.-])(?:(between) |(?:from|at) )?({_CLOCK})(?: *(?:[-–—]) *| (to|until|till|and) )({_CLOCK})(?![\w:-])",
+    re.I,
+)
+
+
+def _clock_choices(raw):
+    raw = raw.lower()
+    half = raw.startswith("half past ")
+    match = TIME.fullmatch(raw.removeprefix("half past "))
+    if not match:
+        raise ValueError("Invalid clock time")
+    _, h, m, word, period = match.groups()
+    if h in ("noon", "midnight"):
+        if period or m or half or word:
+            raise ValueError("Invalid clock time")
+        return [720 if h == "noon" else 0]
+    hour = int(h) if h.isdigit() else HOURS.index(h) + 1
+    if hour > 23 or (period and not 1 <= hour <= 12) or (half and (word or m)):
+        raise ValueError("Invalid clock time")
+    minutes = (
+        30
+        if half
+        else int(m or {"fifteen": 15, "thirty": 30, "forty five": 45}.get(word, 0))
+    )
+    if period:
+        return [
+            hour % 12 * 60 + minutes + (0 if period_answer(period) == "am" else 720)
+        ]
+    if hour > 12 or h.startswith("0"):
+        return [hour * 60 + minutes]
+    return [hour % 12 * 60 + minutes + offset for offset in (0, 720)]
+
+
+def _range(text, data, length):
+    matches = [
+        m
+        for m in _RANGE.finditer(text)
+        if bool(m[1]) == ((m[3] or "").lower() == "and")
+    ]
+    if not matches:
+        return text
+    if len(matches) != 1 or length or data.get("who"):
+        raise ValueError("Please give one calendar range")
+    match = matches[0]
+    starts, ends = _clock_choices(match[2]), _clock_choices(match[4])
+    # Infer the missing period using the shortest forward interval.
+    duration, start = min(
+        ((end - start) % 1440, start) for start in starts for end in ends
+    )
+    if not duration or duration > 720:
+        raise ValueError("Check the start and end times")
+    ambiguous = len(starts) == len(ends) == 2
+    data.update(
+        hour=(start // 60 or 12) if ambiguous else start // 60,
+        minute=start % 60,
+        period=None if ambiguous else "24",
+        minutes=duration,
+        time_range=True,
+    )
+    return text[: match.start()] + " " + text[match.end() :]
+
+
 def parse(raw, now, prior=None):
     text = " ".join(raw.strip(" .?!").replace("’", "'").replace(",", " ").split())
     text = re.sub(r"(?<![a-z])([ap])\.? ?m\b\.?", r"\1m", text, flags=re.I)
@@ -114,11 +182,14 @@ def parse(raw, now, prior=None):
         )
     if DAY.search(text):
         raise ValueError("Please give one day at a time.")
+    text = _range(text, data, length)
+    if data.get("time_range") and TIME.search(text):
+        raise ValueError("Only one range per event")
     if prior and "hour" in data and not data.get("period"):
         if period := period_answer(text):
             data["period"] = period
             text = ""
-        elif not TIME.search(text):
+        elif not data.get("time_range") and not TIME.search(text):
             return data, "I didn’t catch that. Please say AM or PM."
     for t in TIME.finditer(text):
         prefix, h, m, spoken, period = t.groups()
@@ -157,7 +228,9 @@ def parse(raw, now, prior=None):
         text = text[: t.start()] + " " + text[t.end() :]
         break
     title = " ".join(text.split()).strip(" .")
-    title = re.sub(r"^(?:for |called |named )| (?:at|on|for)$", "", title, flags=re.I)
+    title = re.sub(
+        r"^(?:for |called |named |saying )| (?:at|on|for)$", "", title, flags=re.I
+    )
     if title:
         if "title" in data or re.search(
             r"\b(?:every|weekly|daily|until|recurring)\b|\bto \d", title, re.I
@@ -190,6 +263,18 @@ def parse(raw, now, prior=None):
     if start <= now:
         raise ValueError("That time has passed. Please choose a future time.")
     data["start"] = start
+    if data.get("time_range"):
+        end = start + timedelta(minutes=data["minutes"])
+        if (
+            end.utcoffset() != start.utcoffset()
+            or end.utcoffset() != end.replace(fold=1).utcoffset()
+        ):
+            raise ValueError("Time range crosses a clock change")
+        day = " the next day" if end.date() != start.date() else ""
+        return (
+            data,
+            f"Add {data['title']} on {start:%A %d %B from %I:%M %p} to {end:%I:%M %p}{day} to Family calendar?",
+        )
     return (
         data,
         f"Add {data['title']} on {start:%A %d %B at %I:%M %p} for {data['minutes']} minutes to Family calendar?",
@@ -222,10 +307,22 @@ async def save(hass, request, assistant, data):
     from homeassistant.components.homeassistant import async_should_expose
     from homeassistant.util import dt
 
+    owner = data.get("who")
     eid = "calendar.family"
+    if owner:
+        from .personal import PREFIX, local_calendar
+        from .phone_reminders import KEY
+
+        box = hass.data.get(KEY)
+        if not box or owner not in box.phones:
+            return "Unknown recipient."
+        eid = "calendar." + owner
+        if not local_calendar(hass, eid):
+            return "Configure a local calendar for this person first."
+        data = {**data, "title": PREFIX + data["title"]}
     ctx = request.context
     if not hass.states.get(eid) or not async_should_expose(hass, assistant, eid):
-        return "Please share the Family calendar with Assist first."
+        return "Please share that calendar with Assist first."
     if ctx.user_id:
         user = await hass.auth.async_get_user(ctx.user_id)
         if (
@@ -233,7 +330,17 @@ async def save(hass, request, assistant, data):
             or not user.is_active
             or not user.permissions.check_entity(eid, POLICY_CONTROL)
         ):
-            return "You cannot change the Family calendar."
+            return "You cannot change that calendar."
+    if owner and data.get("immediate"):
+        from .phone_reminders import KEY
+
+        box = hass.data.get(KEY)
+        options = {"urgent": True} if data.get("urgent") else {}
+        if data.get("priority"):
+            options["priority"] = data["priority"]
+        if box and await box.send(owner, data["title"][len(PREFIX) :], **options):
+            return f"Sent a reminder to {owner.title()}’s phone."
+        return "I couldn’t send the phone reminder."
     start = data["start"]
     if start <= dt.now():
         return "That time has passed."
@@ -258,7 +365,15 @@ async def save(hass, request, assistant, data):
             event["summary"].casefold() == data["title"].casefold()
             and datetime.fromisoformat(event["start"]) == start
         ):
-            return "That event is already on the Family calendar."
+            return "That event is already on that calendar."
+    if owner and data.get("urgent"):
+        args["description"] = "Urgent phone reminder"
+    elif owner and data.get("priority"):
+        args["description"] = (
+            "Normal phone reminder"
+            if data["priority"] == "active"
+            else "Time sensitive phone reminder"
+        )
     await hass.services.async_call(
         "calendar",
         "create_event",
@@ -266,4 +381,6 @@ async def save(hass, request, assistant, data):
         context=ctx,
         blocking=True,
     )
+    if owner:
+        return f"Saved on {owner.title()}’s calendar for {start:%A at %I:%M %p}."
     return f"Added {data['title']} for {start:%A %d %B at %I:%M %p}."

@@ -88,6 +88,7 @@ class Manager:
     def snapshot(self):
         data = self.hass.data
         return dict(
+            phones=data["cactus_needle.phone_outbox"].settings() if "cactus_needle.phone_outbox" in data else {},
             vocabulary=data["pop_manager_vocab"],
             fallback=data["pop_manager_fallback"],
             timing=data.get("pop_manager_timings", {}),
@@ -106,6 +107,12 @@ class Manager:
         if self.lock.locked():
             raise ValueError("A change is in progress. Try again shortly.")
         async with self.lock:
+            if action == "phone_settings":
+                box = data.get("cactus_needle.phone_outbox")
+                if not box:
+                    raise ValueError("Phone reminders unavailable.")
+                await box.configure(msg.get("person"),msg.get("priority"),msg.get("volume"))
+                return self.snapshot()
             if action == "targets":
                 from .voice_actions import catalog
                 return {"targets":catalog(self.hass)}
@@ -209,7 +216,10 @@ class Manager:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "cactus_needle/manager",
-        vol.Required("action"): vol.In(("view", "status", "save", "track", "teach", "dismiss", "forget", "targets", "bind", "unbind", *ACTIONS)),
+        vol.Required("action"): vol.In(("view", "phone_settings", "status", "save", "track", "teach", "dismiss", "forget", "targets", "bind", "unbind", *ACTIONS)),
+        vol.Optional("person"): vol.All(str,vol.Length(max=32)),
+        vol.Optional("priority"): vol.In(("active","time-sensitive")),
+        vol.Optional("volume"): vol.All(int,vol.Range(min=1,max=100)),
         vol.Optional("previous"): vol.All(str, vol.Length(max=256)),
         vol.Optional("entity"): vol.All(str, vol.Length(max=256)),
         vol.Optional("identity"): vol.All(str, vol.Length(max=256)),
@@ -279,7 +289,7 @@ async def async_setup(hass, entry):
         "cactus-pop-manager",
         sidebar_title="Pop Manager",
         sidebar_icon="mdi:speaker-wireless",
-        module_url=JS + "?v=4",
+        module_url=JS + "?v=5",
         require_admin=True,
     )
     hass.data[KEY] = manager
