@@ -407,8 +407,41 @@ async def save(hass, request, assistant, data):
     return f"Added {data['title']} for {start:%A %d %B at %I:%M %p}."
 
 
+def _invitation(raw):
+    """Treat dated household plans as Family events, subject to read-back."""
+    text = " ".join(raw.replace("’", "'").strip(" .!").replace(",", " ").split())
+    text = re.sub(r"^(?:alexa|hey jarvis) +(?=we\b|add\b)", "", text, flags=re.I)
+    # Only correct a single substituted letter in a date slot. Never rewrite
+    # the host, place, or activity, or guess when there is another date.
+    if not DAY.search(text):
+        def correct(match):
+            word = match[2].casefold()
+            candidates = [
+                day for day in DAYS if len(day) == len(word)
+                and sum(a != b for a, b in zip(day.casefold(), word)) == 1
+            ]
+            return match[1] + candidates[0] if len(candidates) == 1 else match[0]
+
+        text = re.sub(
+            r"\b((?:on|this|next) )([a-z]{6,9})(?=$| (?:at |from )?(?:\d|noon\b|midnight\b))",
+            correct, text, flags=re.I,
+        )
+    match = re.fullmatch(
+        rf"(?:(?:on )?(?P<day>{DAY.pattern}) )?we(?: have(?: got)?|'ve got| are attending|'re attending) (?P<task>.+)",
+        text, re.I,
+    )
+    if match and DAY.search(text):
+        if re.search(r"\b(?:no|not|never|nothing|cancelled|canceled|don't|won't|can't|maybe|might|whether)\b",text,re.I):
+            return raw
+        task = re.sub(r"^(?:a|an) +", "", match["task"], flags=re.I)
+        return "add " + task + (" on " + match["day"] if match["day"] else "")
+    return text if DAY.search(text) else raw
+
+
 def named_event(hass,raw,now,prior=None):
     """A declarative event uses the selected calendar without reminder delivery."""
+    if not prior and not raw.rstrip().endswith("?"):
+        raw = _invitation(raw)
     directory=hass.data.get("cactus_needle.family")
     event_owner=(prior or {}).get("event_owner")
     source=raw

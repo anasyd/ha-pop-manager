@@ -46,3 +46,20 @@ for phrase in [
     raise AssertionError(phrase)
 assert parse("set timer for 5 minutes", now) is None
 print("Range tests passed")
+
+# Household plans keep the location, even when "at" also introduces a time.
+from types import SimpleNamespace
+from agenda import named_event
+
+stub = SimpleNamespace(data={})
+for phrase in (
+    "We have a dinner at the club on Fridat 5pm",
+    "Add dinner at the club on Friday at 5 pm",
+    "On Friday we've got dinner at the club at 5 pm",
+):
+    event, confirmation = named_event(stub, phrase, now)
+    assert event["title"] == "dinner at the club"
+    assert event["start"].isoformat() == "2026-12-25T17:00:00+00:00"
+    assert "Family calendar?" in confirmation
+for phrase in ("We have no dinner on Friday", "Do we have dinner on Friday?", "We have a table at the club"):
+    assert not named_event(stub, phrase, now)

@@ -13,3 +13,7 @@ A single time defaults to one hour. Unregistered names appear in the event title
 ## Optional local extensions
 
 An installation may provide async schedule(hass, request, text, previous) and synchronous answer(text) callbacks in hass.data["cactus_needle.extensions"]. Both are optional. The schedule callback returns None for unrelated speech, or a pair of spoken response and pending state. A pending state starts a same-conversation follow-up for up to 75 seconds. Implement target authorisation, revision checks, validation and confirmation in the local callback. The answer callback returns a string or None. The public component runs without an extension. Local deployments should keep setup routines, device mappings and private data outside the HACS folder.
+
+## One-off household plans
+
+“We have a dinner at the club on Friday at 5 pm” and “Add dinner at the club on Friday at 5 pm” both propose an event on Family. The place stays in the title. Check the date and time in the confirmation before saying yes. The parser can recover a single substituted letter in a weekday after “on”, “this” or “next” before a numeric time or at the end of the sentence.
