@@ -54,27 +54,60 @@ def read_routes(path):
     return routes
 
 
+def names(phones):
+    if hasattr(phones, "members"):
+        return {k: v["name"] for k, v in phones.members.items()}
+    return {name: name.title() for name in phones}
+
+
 def parse(text, now, phones, pending=None):
+    revision = getattr(phones, "revision", 0)
+    if pending and pending.get("_family", 0) != revision:
+        return {}, "Family settings changed. Please repeat the request."
+    result = _parse(text, now, phones, pending)
+    if result and result[0] and revision:
+        result[0]["_family"] = revision
+    return result
+
+
+def _parse(text, now, phones, pending=None):
     aliases = getattr(phones, "aliases", {})
-    people = {name: name.title() for name in phones}
-    text = " ".join(text.lower().split()).strip(" .?!")
+    people = names(phones)
+    choices = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+    recipient = "(?:" + choices + r"|\w+)" if choices else r"\w+"
+    text = " ".join(text.casefold().replace("’", "'").split()).strip(" .?!")
     data = dict(pending or {})
     if text in ("cancel", "stop", "never mind", "no") and pending:
         return {}, "Cancelled."
     if data.get("who") and data["who"] not in people:
         return {}, "That recipient is unavailable."
+    if data.get("offer_message"):
+        if text not in ("yes", "confirm", "yes please", "go ahead"):
+            return {}, "Cancelled."
+        text = "tell " + people[data["who"]].casefold() + " to " + data["offer_message"]
+        pending = None
+        data = {}
     if data.get("start") or data.get("immediate"):
         if text in ("yes", "confirm", "go ahead", "yes please", "save it"):
             return data, None
         return {}, "I didn't save that reminder."
     if not pending:
+        call = re.fullmatch(r"(?:please )?call (" + recipient + r") to (.+)", text)
+        if call and aliases.get(call[1], call[1]) in people:
+            key = aliases.get(call[1], call[1])
+            if key not in phones:
+                return {}, "Calling is unavailable and this person has no phone."
+            return (
+                {"who": key, "offer_message": call[2]},
+                f"Calling is unavailable. Send {people[key]} a reminder to {call[2]} instead?",
+            )
         # Urgency belongs to the instruction, never inferred from message content.
         match = re.search(
-            r"\b(?:(?P<urgent>urgently )?(?:remind|tell)|(?:set|add|create) (?:a )?reminder for) (?P<who>\w+)\b",
+            rf"\b(?:(?P<urgent>urgently |quietly |normally )?(?:remind|tell)|(?:set|add|create) (?:a )?reminder for) (?P<who>{recipient})\b(?: (?P<after>urgently|quietly|normally)\b)?",
             text,
         )
         explicit = re.search(
-            r"\b(?:send|give) (?P<who>\w+) (?:an? )?(?P<level>normal|regular|time[ -]sensitive|urgent) (?:message|reminder)\b|\b(?:send|set|create|add) (?:an? )?(?P<first>normal|regular|time[ -]sensitive|urgent) (?:message|reminder) (?:to|for) (?P<last>\w+)\b",
+            rf"\b(?:send|give) (?P<who>{recipient}) (?:an? )?(?P<level>normal|regular|time[ -]sensitive|urgent) (?:message|reminder)\b|\b(?:send|set|create|add) (?:an? )?(?P<first>normal|regular|time[ -]sensitive|urgent) (?:message|reminder) (?:to|for) (?P<last>{recipient})\b",
             text,
         )
         if explicit and (not match or explicit.start() < match.start()):
@@ -84,13 +117,17 @@ def parse(text, now, phones, pending=None):
         if match.group().split()[:2] == ["tell", "me"]:
             return None
         who = match.groupdict().get("who") or match["last"]
-        who = aliases.get(who, who)
+        who = aliases.get(
+            who, None if hasattr(phones, "members") and who != "me" else who
+        )
         if who not in people and who != "me":
             return None
         level = (
             (match["level"] or match["first"])
             if match is explicit
-            else ("urgent" if match["urgent"] else None)
+            else {"urgently": "urgent", "normally": "normal", "quietly": "normal"}.get(
+                (match["urgent"] or match["after"] or "").strip()
+            )
         )
         urgent = level == "urgent"
         override = {
@@ -126,7 +163,7 @@ def parse(text, now, phones, pending=None):
         if text in ("speaker", "just the speaker", "just speaker", "echo pop"):
             return {"local": data["await_name"]}, None
         who = re.sub(r"^(?:for |it is |i am |it's )", "", text).strip()
-        who = aliases.get(who, who)
+        who = aliases.get(who, None if hasattr(phones, "members") else who)
         if who not in people:
             return data, "Please say a household name, or cancel."
         text = data["await_name"]
@@ -170,6 +207,17 @@ def parse(text, now, phones, pending=None):
         )
     ):
         return {}, "Please give one reminder time at a time."
+    if (
+        not days
+        and not clocks
+        and not relative
+        and not pending
+        and data["who"] not in phones
+    ):
+        return {
+            **data,
+            "title": text,
+        }, "No phone assigned. Which day for the calendar reminder?"
     if relative:
         n = relative[1]
         count = (
@@ -221,6 +269,8 @@ def parse(text, now, phones, pending=None):
         if not task or task in ("now", "right now", "to"):
             return data, "What should I remind them to do?"
         proposed = {**data, "title": task, "immediate": True}
+        if getattr(phones, "immediate", False):
+            return proposed, None
         return (
             proposed,
             f"Send {'an urgent' if proposed.get('urgent') else 'a'} reminder to {people[data['who']]} now to {task}?",
@@ -260,6 +310,12 @@ def parse(text, now, phones, pending=None):
             channel = (
                 "normal" if item["priority"] == "active" else "time sensitive"
             ) + " phone reminder and speaker"
+        if not getattr(phones, "members", {}).get(who, {}).get("announce", True):
+            channel = (
+                channel.replace(" and speaker", "")
+                if who in phones
+                else "calendar only"
+            )
         prompt = f"Remind {people[who]} to {item['title']} on {item['start']:%A %d %B at %I:%M %p}, by {channel}?"
     return item, prompt
 
@@ -272,7 +328,6 @@ def local_calendar(hass, eid):
 
 
 async def setup(hass, entry, phones):
-    people = {name: name.title() for name in phones}
     from homeassistant.helpers.event import async_track_time_interval
     from homeassistant.helpers.storage import Store
     from homeassistant.util import dt
@@ -291,12 +346,19 @@ async def setup(hass, entry, phones):
         async with lock:
             from homeassistant.components.homeassistant import async_should_expose
 
+            revision = getattr(phones, "revision", 0)
+            people = names(phones)
+            members = getattr(phones, "members", {})
+            recipients = {
+                members.get(k, {}).get("calendar", "calendar." + k): k for k in people
+            }
             ids = [
-                "calendar." + k
-                for k in people
-                if local_calendar(hass, "calendar." + k)
-                and hass.states.get("calendar." + k)
-                and async_should_expose(hass, "conversation", "calendar." + k)
+                eid
+                for eid in recipients
+                if eid
+                and local_calendar(hass, eid)
+                and hass.states.get(eid)
+                and async_should_expose(hass, "conversation", eid)
             ]
             if not ids:
                 return
@@ -330,7 +392,7 @@ async def setup(hass, entry, phones):
                 ]
             )
             for eid in ids:
-                who = eid.split(".")[1]
+                who = recipients[eid]
                 for event in events.get(eid, {}).get("events", []):
                     title = event.get("summary", "")
                     if not title.startswith(PREFIX) or "T" not in event["start"]:
@@ -354,7 +416,9 @@ async def setup(hass, entry, phones):
                                 ),
                             )
                         )
-                    if len(speakers) == 1:
+                    if len(speakers) == 1 and members.get(who, {}).get(
+                        "announce", True
+                    ):
                         channels.append(
                             (
                                 "assist_satellite",
@@ -369,6 +433,8 @@ async def setup(hass, entry, phones):
                             )
                         )
                     for domain, service, args in channels:
+                        if revision != getattr(phones, "revision", 0):
+                            return
                         ident = hashlib.sha256(
                             repr((eid, start.timestamp(), title, service)).encode()
                         ).hexdigest()
@@ -382,6 +448,7 @@ async def setup(hass, entry, phones):
                                     if not await box.send(
                                         who,
                                         message,
+                                        revision=revision,
                                         urgent=event.get("description")
                                         == "Urgent phone reminder",
                                         priority={

@@ -25,11 +25,11 @@ async def async_setup_entry(hass, entry):
     except (OSError,ValueError):
         import logging
         logging.getLogger(__name__).warning("Cannot load recipients.json. Phone reminders disabled.")
-        routes={}
-    if routes:
-        async def ready(instance):
-            await personal.setup(instance,entry,routes)
-        entry.async_on_unload(async_at_started(hass,ready))
+        routes=personal.PhoneRoutes()
+    from . import family
+    async def ready(instance):
+        await family.setup(instance,entry,routes)
+    entry.async_on_unload(async_at_started(hass,ready))
     await manager.async_setup(hass,entry)
     entry.async_on_unload(hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, lambda _: entry.runtime_data.close()))

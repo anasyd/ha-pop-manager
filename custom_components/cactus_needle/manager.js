@@ -65,10 +65,19 @@ section{margin-top:20px}
  #flows .wire:before,#flows .wire:after{top:-4px;left:-3px}
  #flows .wire:after{top:auto;bottom:-4px}
 }
-#phones select{font:inherit;border:1px solid var(--line);background:var(--card-background-color);color:inherit;padding:8px;border-radius:10px}
-#phones input{width:100%;margin:10px 0}
-#phones section{max-width:480px;margin-top:16px}
-#phones .row{flex-wrap:wrap}
+
+#family [hidden]{display:none}
+#family .line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#family .person{padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#family .person div{flex:1;min-width:100px}
+#family small{display:block;margin-top:5px}
+#family .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:16px;margin:20px 0}
+#family .fields label{display:grid;gap:6px;margin:0;min-width:0;font-weight:500}
+#family select,#family input:not([type=checkbox]){font:inherit;color:inherit;width:100%;min-width:0;height:44px;padding:9px;border:1px solid var(--line);border-radius:11px;background:var(--card-background-color,white)}
+#family button:not(.primary){background:var(--soft)}
+#family .error,#family #removeMember{color:var(--error-color,#c03e42)}
+#family .chips{display:flex;gap:6px;flex-wrap:wrap}
+#family .chips button{padding:5px 12px;min-height:34px;overflow-wrap:anywhere;max-width:100%}
 </style>
 <main>
 <header><button id="menu" aria-label="Menu"><ha-icon icon="mdi:menu"></ha-icon></button><h1>Pop Manager</h1></header>
@@ -118,8 +127,33 @@ section{margin-top:20px}
 <label><input id="tracking" type="checkbox" disabled>Show recent activity</label>
 <p>Shared with admins. Keeps up to 12 requests in memory until switched off or reloaded by Home Assistant. Recorder history is separate.</p>
 <section id="history"></section></article>
-<article class="wide" id="phones" hidden><h2>Phone reminders</h2>
-<p>Say “send a normal reminder to” for a one-off standard notification, or “urgently remind” before the name to send a Critical Alert. Allow Critical Alerts on the recipient’s iPhone to play sound during Do Not Disturb or silent mode.</p></article>
+
+<article class="wide" id="family" hidden>
+<div class="line"><h2>Family members</h2><button id="addMember" class="primary">Add member</button></div>
+<p>Use names or nicknames for reminders and tasks. Share each local calendar and task list with Assist.</p>
+<div id="members"></div>
+<form id="editMember" hidden>
+<h3 id="memberTitle"></h3>
+<div class="fields">
+<label>Name<input name="name" required maxlength="80" autocomplete="off"></label>
+<label>Also known as<input name="alias" maxlength="80" placeholder="Type a nickname and press Enter" autocomplete="off"></label>
+</div>
+<div class="chips"></div>
+<div class="fields">
+<label>Room<select name="area"></select></label>
+<label>Companion app phone<select name="phone"></select></label>
+<label>Reminder calendar<select name="calendar"></select></label>
+<label>Task list<select name="todo"></select></label>
+<label>Notification priority<select name="priority"><option value="active">Normal</option><option value="time-sensitive">Time sensitive</option></select></label>
+<label>Critical alert volume (%)<input name="volume" type="number" required min="1" max="100"></label>
+<label>Calling contact (reserved)<input name="contact" maxlength="80" autocomplete="off" placeholder="Optional · calling unavailable"></label>
+</div>
+<label><input type="checkbox" name="announce">Announce scheduled reminders on the Pop</label>
+<p>Reminders require a local calendar. Say “urgently remind” for a critical alert on a compatible phone with permission. Changing the phone cancels pending snoozes.</p>
+<div class="line"><button id="removeMember" type="button">Remove member</button><button id="cancelMember" type="button">Cancel</button><button type="submit" class="primary">Save member</button></div>
+</form>
+<p id="familyStatus" role="status"></p>
+</article>
 <article class="wide"><h2>Saved corrections</h2>
 <p>Only exact phrases match, ignoring case, extra spaces and final punctuation. The Pop asks before using a correction. Removing it restores normal handling.</p>
 <section id="rules"></section></article>
@@ -377,41 +411,99 @@ class PopManager extends HTMLElement {
     }))
     if(!rules.children.length)rules.textContent='No corrections yet.'
   }
-  drawPhones(phones){
-    const area=this.$('phones')
-    area.hidden=!Object.keys(phones).length
-    for(const el of area.querySelectorAll('section'))if(!Object.hasOwn(phones,el.dataset.person))el.remove()
-    for(const [person,settings] of Object.entries(phones)){
-      let el=Array.from(area.querySelectorAll('section')).find(n=>n.dataset.person===person)
-      if(!el){
-        el=document.createElement('section')
-        el.dataset.person=person
-        el.innerHTML='<h3></h3><label class="row">Regular reminders<select><option value="time-sensitive">Time Sensitive</option><option value="active">Normal</option></select></label><label class="row">Critical alert volume <output></output><input type="range" min="1" max="100"></label><button class="primary" disabled>Save priority</button> <small role="status"></small>'
-        el.querySelector('h3').textContent=person[0].toUpperCase()+person.slice(1)
-        area.append(el)
+
+  drawFamily(data){
+    if(!data)return
+    const $=this.$, form=$('editMember'), list=$('members'), status=$('familyStatus')
+    $('family').hidden=false
+    this.latestFamily=data
+    const sig=JSON.stringify(data)
+    if(!form.hidden || sig===this.familySig)return
+    this.familySig=sig
+    list.replaceChildren()
+    const node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;return el}
+    const feedback=(text,bad=false)=>{status.textContent=text;status.classList.toggle('error',bad)}
+    const open=(id='',m={})=>{
+      feedback('')
+      form.hidden=false
+      list.hidden=$('addMember').hidden=true
+      $('memberTitle').textContent=id?'Edit '+m.name:'New member'
+      $('removeMember').hidden=!id
+      const field=k=>form.elements.namedItem(k)
+      const aliases=[...(m.aliases||[])]
+      const chips=form.querySelector('.chips')
+      function render(){
+        chips.replaceChildren()
+        aliases.forEach((value,i)=>{
+          const b=node('button',value+' ×')
+          b.type='button'
+          b.setAttribute('aria-label','Remove '+value)
+          b.onclick=()=>{aliases.splice(i,1);render()}
+          chips.append(b)
+        })
       }
-      const level=el.querySelector('input'),mode=el.querySelector('select'),save=el.querySelector('button'),status=el.querySelector('small')
-      if(!el.dirty){mode.value=settings.priority;level.value=settings.volume}
-      const show=()=>el.querySelector('output').textContent=level.value+'%'
-      show()
-      mode.onchange=level.oninput=()=>{el.dirty=true;save.disabled=false;status.textContent='Unsaved';show()}
-      save.onclick=()=>this.task(async()=>{
-        mode.disabled=level.disabled=save.disabled=true
-        status.textContent='Saving…'
+      const commit=()=>{
+        aliases.push(...field('alias').value.split(',').map(v=>v.trim()).filter(Boolean))
+        field('alias').value=''
+        render()
+      }
+      render()
+      field('alias').value=''
+      field('alias').onkeydown=e=>{if(!e.isComposing&&['Enter',','].includes(e.key)){e.preventDefault();commit()}}
+      field('alias').onblur=commit
+      for(const k of ['area','calendar','todo','phone']){
+        const select=field(k), opts=data.options[k]
+        select.replaceChildren(new Option('Unassigned',''))
+        for(const [key,label] of Object.entries(opts))select.add(new Option(label+' · '+key,key))
+        if(m[k]&&!Object.hasOwn(opts,m[k]))select.add(new Option(m[k]+' · unavailable',m[k]))
+        select.value=m[k]||''
+      }
+      for(const k of ['name','contact','priority','volume'])field(k).value=m[k]??({priority:'time-sensitive',volume:60}[k]??'')
+      field('announce').checked=m.announce??true
+      field('name').focus()
+      const close=()=>{
+        form.hidden=true
+        list.hidden=$('addMember').hidden=false
+        this.familySig=null
+        this.drawFamily(this.latestFamily)
+      }
+      $('cancelMember').onclick=()=>{feedback('');close()}
+      const save=async(action,member)=>{
+        if(this.savingMember)return
+        this.savingMember=true
+        this.seq=(this.seq||0)+1
+        const controls=[...form.querySelectorAll('button,input,select')]
+        controls.forEach(el=>el.disabled=true)
+        feedback('Saving…')
         try{
-          const result=await this.api('phone_settings',{person,priority:mode.value,volume:Number(level.value)})
-          el.dirty=false
-          this.drawPhones(result.phones)
-          status.textContent='Saved'
-        }finally{
-          mode.disabled=level.disabled=false
-          if(el.dirty){save.disabled=false;status.textContent='Could not save'}
-        }
-      })
+          const result=await this.api(action,{revision:data.revision,person:id,...member?{member}:{}})
+          this.latestFamily=result.family
+          close()
+          feedback(member?'Member saved':'Member removed')
+        }catch(e){feedback(e.message||'Could not save. Try again.',true)}
+        finally{controls.forEach(el=>el.disabled=false);this.savingMember=false}
+      }
+      $('removeMember').onclick=()=>{if(confirm('Remove this member and stop their reminders? Their calendar and lists will remain.'))save('family_remove')}
+      form.onsubmit=e=>{
+        e.preventDefault()
+        commit()
+        const member=Object.fromEntries(new FormData(form))
+        delete member.alias
+        save('family_save',{...member,aliases,volume:Number(member.volume),announce:field('announce').checked})
+      }
+    }
+    $('addMember').onclick=()=>open()
+    for(const [id,m] of Object.entries(data.members)){
+      const row=node('div',''), info=node('div',''), edit=node('button','Edit')
+      row.className='line person'
+      info.append(node('strong',m.name),node('small',m.aliases.join(' · ')),node('small',[data.options.area[m.area],m.phone?(data.options.phone[m.phone]||'Phone unavailable'):'No phone'].filter(Boolean).join(' · ')))
+      edit.onclick=()=>open(id,m)
+      row.append(info,edit)
+      list.append(row)
     }
   }
   draw(data,force=false){
-    this.drawPhones(data.phones||{})
+    this.drawFamily(data.family)
     const $=this.$
     if(force||!this.saved||(!this.edited&&this.saved.revision!==data.revision)){
       this.saved={revision:data.revision,vocabulary:data.vocabulary,fallback:data.fallback}

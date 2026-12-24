@@ -224,6 +224,14 @@ async def handle(hass, request, assistant):
             else "No lists are shared with Assist."
         )
     targets = [s for s in rows if key(s.name) == name]
+    directory = getattr(hass, "data", {}).get("cactus_needle.family")
+    if directory and isinstance(directory.aliases, dict):
+        alias = re.sub(r"(?:'s)?(?: tasks?)?$", "", name).strip()
+        member = directory.members.get(directory.aliases.get(alias))
+        if member:
+            targets = [s for s in rows if s.entity_id == member["todo"]]
+            if not targets:
+                return "Assign a task list and share it with Assist first."
     if not targets and action == "add" and name not in {"shopping", "todo"}:
         return None
     if len(targets) != 1:

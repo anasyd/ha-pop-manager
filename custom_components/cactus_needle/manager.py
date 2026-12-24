@@ -88,6 +88,7 @@ class Manager:
     def snapshot(self):
         data = self.hass.data
         return dict(
+            family=data["cactus_needle.family"].view() if "cactus_needle.family" in data else None,
             phones=data["cactus_needle.phone_outbox"].settings() if "cactus_needle.phone_outbox" in data else {},
             vocabulary=data["pop_manager_vocab"],
             fallback=data["pop_manager_fallback"],
@@ -107,7 +108,16 @@ class Manager:
         if self.lock.locked():
             raise ValueError("A change is in progress. Try again shortly.")
         async with self.lock:
+            if action in ("family_save","family_remove"):
+                directory=data.get("cactus_needle.family")
+                box=data.get("cactus_needle.phone_outbox")
+                if directory is None or box is None:
+                    raise ValueError("Family settings unavailable.")
+                await directory.edit(msg,box)
+                return self.snapshot()
             if action == "phone_settings":
+                if "cactus_needle.family" in data:
+                    raise ValueError("Refresh Pop Manager.")
                 box = data.get("cactus_needle.phone_outbox")
                 if not box:
                     raise ValueError("Phone reminders unavailable.")
@@ -216,7 +226,8 @@ class Manager:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "cactus_needle/manager",
-        vol.Required("action"): vol.In(("view", "phone_settings", "status", "save", "track", "teach", "dismiss", "forget", "targets", "bind", "unbind", *ACTIONS)),
+        vol.Required("action"): vol.In(("view", "family_save","family_remove","phone_settings", "status", "save", "track", "teach", "dismiss", "forget", "targets", "bind", "unbind", *ACTIONS)),
+        vol.Optional("member"):dict,
         vol.Optional("person"): vol.All(str,vol.Length(max=32)),
         vol.Optional("priority"): vol.In(("active","time-sensitive")),
         vol.Optional("volume"): vol.All(int,vol.Range(min=1,max=100)),
@@ -251,7 +262,7 @@ async def command(hass, connection, msg):
     except ValueError as exc:
         message = (
             str(exc)
-            if msg["action"] in ("save", "track", "teach", "dismiss", "forget", "bind", "unbind")
+            if msg["action"] in ("family_save","family_remove","save", "track", "teach", "dismiss", "forget", "bind", "unbind")
             else "Operation unavailable. Check the model status."
         )
         connection.send_error(msg["id"], "invalid_request", message)
@@ -289,7 +300,7 @@ async def async_setup(hass, entry):
         "cactus-pop-manager",
         sidebar_title="Pop Manager",
         sidebar_icon="mdi:speaker-wireless",
-        module_url=JS + "?v=5",
+        module_url=JS + "?v=6",
         require_admin=True,
     )
     hass.data[KEY] = manager

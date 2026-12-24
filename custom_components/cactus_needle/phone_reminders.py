@@ -18,6 +18,14 @@ class Outbox:
         self.options = {}
 
     def settings(self):
+        if hasattr(self.phones, "members"):
+            return {
+                k: {
+                    field: self.phones.members[k][field]
+                    for field in ("volume", "priority")
+                }
+                for k in self.phones
+            }
         return {
             person: self.options.get(
                 person, {"priority": "time-sensitive", "volume": 60}
@@ -38,8 +46,10 @@ class Outbox:
             await self.preferences.async_save(updated)
             self.options = updated
 
-    async def send(self, who, message, urgent=False, priority=None):
+    async def send(self, who, message, urgent=False, priority=None, revision=0):
         async with self.lock:
+            if revision != getattr(self.phones, "revision", 0):
+                return False
             return await self._send(who, message, urgent=urgent, priority=priority)
 
     async def _send(self, who, message, previous=None, urgent=False, priority=None):
@@ -62,7 +72,8 @@ class Outbox:
                 },
             }
         payload = dict(
-            title="Reminder for " + who.title(),
+            title="Reminder for "
+            + getattr(self.phones, "members", {}).get(who, {}).get("name", who.title()),
             message=message,
             data={
                 "push": push,

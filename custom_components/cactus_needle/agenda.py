@@ -314,9 +314,13 @@ async def save(hass, request, assistant, data):
         from .phone_reminders import KEY
 
         box = hass.data.get(KEY)
-        if not box or owner not in box.phones:
+        if not box or owner not in getattr(box.phones, "members", box.phones):
             return "Unknown recipient."
-        eid = "calendar." + owner
+        member = getattr(box.phones, "members", {}).get(owner, {})
+        label = member.get("name", owner.title())
+        eid = member.get("calendar", "calendar." + owner)
+        if not eid:
+            return "Assign a local calendar in Pop Manager first."
         if not local_calendar(hass, eid):
             return "Configure a local calendar for this person first."
         data = {**data, "title": PREFIX + data["title"]}
@@ -331,6 +335,8 @@ async def save(hass, request, assistant, data):
             or not user.permissions.check_entity(eid, POLICY_CONTROL)
         ):
             return "You cannot change that calendar."
+    if owner and data.get("_family", 0) != getattr(box.phones, "revision", 0):
+        return "Family settings changed. Please repeat the request."
     if owner and data.get("immediate"):
         from .phone_reminders import KEY
 
@@ -338,8 +344,13 @@ async def save(hass, request, assistant, data):
         options = {"urgent": True} if data.get("urgent") else {}
         if data.get("priority"):
             options["priority"] = data["priority"]
-        if box and await box.send(owner, data["title"][len(PREFIX) :], **options):
-            return f"Sent a reminder to {owner.title()}’s phone."
+        if box and await box.send(
+            owner,
+            data["title"][len(PREFIX) :],
+            revision=data.get("_family", 0),
+            **options,
+        ):
+            return f"Sent a reminder to {label}’s phone."
         return "I couldn’t send the phone reminder."
     start = data["start"]
     if start <= dt.now():
@@ -382,5 +393,5 @@ async def save(hass, request, assistant, data):
         blocking=True,
     )
     if owner:
-        return f"Saved on {owner.title()}’s calendar for {start:%A at %I:%M %p}."
+        return f"Saved on {label}’s calendar for {start:%A at %I:%M %p}."
     return f"Added {data['title']} for {start:%A %d %B at %I:%M %p}."
