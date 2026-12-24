@@ -13,7 +13,7 @@ jobs:
       - name: Test with isolated Home Assistant Core and mock services
         run: |
           docker run --rm --network none -v "$PWD:/work:ro" -w /work -e PYTHONPATH=/work -e PYTHONDONTWRITEBYTECODE=1 --entrypoint sh ghcr.io/home-assistant/home-assistant:2026.12.3 -ec '
-            for check in test_ranges test_notifications test_manager test_manager_config test_review test_voice_actions test_pop_whistle
+            for check in test_weekly test_family test_ranges test_notifications test_manager test_manager_config test_review test_voice_actions test_pop_whistle
             do
               python "$check.py"
             done

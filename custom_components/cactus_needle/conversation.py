@@ -134,6 +134,30 @@ class CactusConversation(conversation.ConversationEntity):
                     k: v for k, v in self._timer_questions.items() if v[0] > now
                 }
                 pending = self._timer_questions.pop(key, None)
+                extensions=self.hass.data.get("cactus_needle.extensions",{})
+                if not pending or pending[2] in ("weekly_event","extension_schedule"):
+                    from . import weekly
+                    from homeassistant.util import dt
+                    handler = pending[2] if pending else None
+                    prior = pending[3] if pending else None
+                    try:
+                        reply=None
+                        if handler != "extension_schedule":
+                            reply=await weekly.handle(self.hass,user_input,user_input.as_llm_context(DOMAIN).assistant,user_input.text,dt.now(),prior)
+                        kind="weekly_event"
+                        if reply is None and handler!="weekly_event" and extensions.get("schedule"):
+                            kind="extension_schedule"
+                            reply=await extensions["schedule"](self.hass,user_input,user_input.text,prior)
+                    except ValueError:
+                        return _response(user_input,"Please check the day, times and details. Nothing changed.")
+                    if reply:
+                        speech,follow=reply
+                        if follow:
+                            self._timer_questions[key]=(now+75,[],kind,follow)
+                            return _response(user_input,speech,chat_log.conversation_id)
+                        return _response(user_input,speech)
+                    if pending:
+                        return _response(user_input,"Cancelled.")
                 if pending and pending[2] in ("binding", "routine"):
                     from .manager import normal
                     from .voice_actions import execute
@@ -200,6 +224,10 @@ class CactusConversation(conversation.ConversationEntity):
                     return _response(user_input, result)
 
                 phrase = " ".join(user_input.text.casefold().replace("’", "'").split()).strip(" .!?")
+                if not pending and extensions.get("answer"):
+                    answer=extensions["answer"](phrase)
+                    if answer:
+                        return respond(answer)
                 box=self.hass.data.get("cactus_needle.phone_outbox")
                 if box and manager and (not pending or pending[2]=="personal"):
                     from . import personal
@@ -291,7 +319,7 @@ class CactusConversation(conversation.ConversationEntity):
                         return respond("No event added. Please give the corrected details.")
                     return respond(await agenda.save(self.hass,user_input,assistant,pending[3]))
                 try:
-                    proposal = agenda.parse(user_input.text,dt.now(),pending[3] if meeting else None)
+                    proposal = agenda.named_event(self.hass,user_input.text,dt.now(),pending[3] if meeting else None)
                 except ValueError:
                     return respond("Please repeat the event with a valid day, time and duration.")
                 if proposal:

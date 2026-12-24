@@ -309,6 +309,14 @@ async def save(hass, request, assistant, data):
 
     owner = data.get("who")
     eid = "calendar.family"
+    if data.get("event_owner"):
+        from .personal import local_calendar
+        directory=hass.data.get("cactus_needle.family")
+        if directory is None or data.get("event_revision")!=directory.revision:
+            return "Family settings changed. Please repeat the event."
+        eid=directory.members.get(data["event_owner"],{}).get("calendar")
+        if not eid or not local_calendar(hass,eid):
+            return "Check this person's calendar in Pop Manager."
     if owner:
         from .personal import PREFIX, local_calendar
         from .phone_reminders import KEY
@@ -385,6 +393,8 @@ async def save(hass, request, assistant, data):
             if data["priority"] == "active"
             else "Time sensitive phone reminder"
         )
+    if data.get("event_owner") and data["event_revision"]!=directory.revision:
+        return "Family settings changed. Please repeat the event."
     await hass.services.async_call(
         "calendar",
         "create_event",
@@ -395,3 +405,55 @@ async def save(hass, request, assistant, data):
     if owner:
         return f"Saved on {label}’s calendar for {start:%A at %I:%M %p}."
     return f"Added {data['title']} for {start:%A %d %B at %I:%M %p}."
+
+
+def named_event(hass,raw,now,prior=None):
+    """A declarative event uses the selected calendar without reminder delivery."""
+    directory=hass.data.get("cactus_needle.family")
+    event_owner=(prior or {}).get("event_owner")
+    source=raw
+    if not prior and not raw.rstrip().endswith("?"):
+        text = " ".join(raw.replace("’", "'").strip(" .!").replace(",", " ").split())
+        aliases = directory.aliases if directory else {}
+        names = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+        word = r"[^\W\d_]+(?:['-][^\W\d_]+)*"
+        person = (names + "|" if names else "") + word + r"(?: " + word + r"){0,3}"
+        match = re.fullmatch(
+            rf"(?:(?:on )?(?P<day>{DAY.pattern}) )?(?P<person>{person}) "
+            r"(?:has got|has|is going to|is attending) (?P<task>.+)", text, re.I
+        )
+        if match and DAY.search(text) and not re.search(
+            r"\b(?:no|not|cancelled|canceled|never|nothing|doesn't|can't|won't)\b", text, re.I
+        ):
+            name = match["person"]
+            event_owner = aliases.get(name.casefold())
+            source = "add " + match["task"] + (" on " + match["day"] if match["day"] else "")
+            if not event_owner:
+                if re.match(
+                    r"^(?:who|what|where|which|why|how|when|does|do|did|is|will|can|tell|remind|the|it|he|she|there|someone|anyone|add|schedule|create|book|put|set|please)\b",
+                    name, re.I
+                ):
+                    return parse(raw, now)
+                # Parse the date separately so names like May are never read as dates.
+                proposal = parse(source, now)
+                if not proposal:
+                    return None
+                item, prompt = proposal
+                if not item.get("title"):
+                    return {}, "Please give the person's name, activity and day."
+                display = name.title() if name.islower() else name
+                title = item["title"]
+                item["title"] = f"{display} — {title}"
+                return item, prompt.replace(f"Add {title} on ", f"Add {item['title']} on ", 1)
+    if not event_owner:
+        return parse(raw, now, prior)
+    if directory is None or (prior and prior.get("event_revision")!=directory.revision):
+        return {}, "Family settings changed. Please repeat the event."
+    member=directory.members.get(event_owner)
+    if not member or not member["calendar"]:
+        return {}, "Assign this person a calendar in Pop Manager first."
+    proposal=parse(source,now,prior)
+    if not proposal:return {}, "Please give one activity, day and time."
+    item,prompt=proposal
+    item.update(event_owner=event_owner,event_revision=directory.revision)
+    return item,prompt.replace("to Family calendar?",f"to {member['name']}’s calendar?")

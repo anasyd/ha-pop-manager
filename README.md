@@ -42,3 +42,5 @@ Run `python3 -m unittest test_manager_config test_pop_manager` for the configura
 [Open the custom repository in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=anasyd&repository=ha-pop-manager&category=integration)
 
 See [Teach a new action](docs/SETUP.md#9-teach-a-new-action) for the command review branch’s visual phrase editor.
+
+[Weekly events and editing individual sessions](docs/WEEKLY.md)
