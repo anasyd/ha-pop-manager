@@ -12,23 +12,50 @@ _LOGGER = logging.getLogger(__name__)
 PREFIX = "Reminder · "
 
 
+class PhoneRoutes(dict):
+    """Iterate canonical recipients only, so aliases never duplicate delivery."""
+
+    def __init__(self):
+        super().__init__()
+        self.aliases = {}
+
+
 def read_routes(path):
+    routes = PhoneRoutes()
     try:
-        routes = json.loads(path.read_text(encoding="utf-8"))
+        config = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
-    if not isinstance(routes, dict) or not all(
-        re.fullmatch("[a-z]{1,32}", key)
-        and key != "me"
-        and isinstance(value, str)
-        and re.fullmatch("mobile_app_[a-z0-9_]+", value)
-        for key, value in routes.items()
-    ):
-        raise ValueError("Invalid phone routes")
+        return routes
+    if not isinstance(config, dict):
+        raise ValueError("Expected a mapping of phone recipients")
+    for key, value in config.items():
+        if isinstance(value, str):
+            value = {"service": value}
+        if not isinstance(value, dict) or set(value) - {"aliases", "service"}:
+            raise ValueError("Invalid recipient configuration")
+        service = value.get("service")
+        aliases = value.get("aliases", [])
+        if (
+            not isinstance(service, str)
+            or not re.fullmatch("mobile_app_[a-z0-9_]+", service)
+            or not isinstance(aliases, list)
+        ):
+            raise ValueError("Invalid phone route")
+        for name in [key, *aliases]:
+            if (
+                not isinstance(name, str)
+                or not re.fullmatch("[a-z]{1,32}", name)
+                or name in {"me", "speaker", "cancel", "stop", "never", "no"}
+                or name in routes.aliases
+            ):
+                raise ValueError("Recipient names must be unique, lowercase words")
+            routes.aliases[name] = key
+        routes[key] = service
     return routes
 
 
 def parse(text, now, phones, pending=None):
+    aliases = getattr(phones, "aliases", {})
     people = {name: name.title() for name in phones}
     text = " ".join(text.lower().split()).strip(" .?!")
     data = dict(pending or {})
@@ -57,6 +84,7 @@ def parse(text, now, phones, pending=None):
         if match.group().split()[:2] == ["tell", "me"]:
             return None
         who = match.groupdict().get("who") or match["last"]
+        who = aliases.get(who, who)
         if who not in people and who != "me":
             return None
         level = (
@@ -98,6 +126,7 @@ def parse(text, now, phones, pending=None):
         if text in ("speaker", "just the speaker", "just speaker", "echo pop"):
             return {"local": data["await_name"]}, None
         who = re.sub(r"^(?:for |it is |i am |it's )", "", text).strip()
+        who = aliases.get(who, who)
         if who not in people:
             return data, "Please say a household name, or cancel."
         text = data["await_name"]

@@ -24,3 +24,13 @@ Before changing a recipient, remove their outstanding calendar reminders and upd
 ## Upgrade boundary
 
 This source branch does not provision household calendars, dashboard cards, local prayer schedules or tablet timer sounds. Back up customised installations before testing. Use an isolated instance and fake recipients for automated tests.
+
+## Multiple names for one recipient
+
+The short mapping above still works. To add nicknames, use this form in the private recipients file and restart Core.
+
+```json
+{"alex":{"service":"mobile_app_example","aliases":["lex","coach"]}}
+```
+
+“Tell Coach to call Lex” addresses Alex and preserves “call Lex” in the message. The same nicknames work when answering a recipient question. Use unique single words with lowercase letters a–z. Conflicting names disable phone routing until corrected. Only the primary name needs a calendar. Calling contacts use a separate phone book.

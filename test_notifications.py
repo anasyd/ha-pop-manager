@@ -17,6 +17,38 @@ async def test():
         assert not personal.read_routes(path)
         path.write_text(json.dumps(routes))
         assert personal.read_routes(path) == routes
+        path.write_text(
+            json.dumps(
+                {"alex": {"service": routes["alex"], "aliases": ["lex", "coach"]}}
+            )
+        )
+        named = personal.read_routes(path)
+        assert list(named) == ["alex"]
+        for alias in ("Alex", "Lex", "Coach"):
+            msg, prompt = personal.parse(
+                f"Tell {alias} to call Coach", dt.utcnow(), named
+            )
+            assert prompt and msg["who"] == "alex" and msg["title"] == "call coach"
+            pending, _ = personal.parse(
+                "remind me to practice tomorrow", dt.utcnow(), named
+            )
+            msg, _ = personal.parse(alias, dt.utcnow(), named, pending)
+            assert msg["who"] == "alex"
+            assert personal.parse(f"call {alias}", dt.utcnow(), named) is None
+        path.write_text(
+            json.dumps(
+                {
+                    "alex": {"service": routes["alex"], "aliases": ["sam"]},
+                    "sam": "mobile_app_other",
+                }
+            )
+        )
+        try:
+            personal.read_routes(path)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Aliased a different recipient")
         path.write_text('{"alex":"arbitrary_service"}')
         try:
             personal.read_routes(path)
