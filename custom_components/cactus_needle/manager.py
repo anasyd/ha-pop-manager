@@ -300,7 +300,7 @@ async def async_setup(hass, entry):
         "cactus-pop-manager",
         sidebar_title="Pop Manager",
         sidebar_icon="mdi:speaker-wireless",
-        module_url=JS + "?v=6",
+        module_url=JS + "?v=7",
         require_admin=True,
     )
     hass.data[KEY] = manager

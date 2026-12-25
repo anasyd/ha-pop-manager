@@ -80,7 +80,7 @@ section{margin-top:20px}
 #family .chips button{padding:5px 12px;min-height:34px;overflow-wrap:anywhere;max-width:100%}
 </style>
 <main>
-<header><button id="menu" aria-label="Menu"><ha-icon icon="mdi:menu"></ha-icon></button><h1>Pop Manager</h1></header>
+<header><h1>Pop Manager</h1></header>
 <div class="wrap">
 <div class="row"><div><h2 id="connection">Checking Echo Pop…</h2><p id="stats"></p></div><button id="refresh">Refresh</button></div>
 <div role="status" id="notice"></div>
@@ -181,7 +181,6 @@ class PopManager extends HTMLElement {
     $('entity').onchange=()=>this.operations()
     $('operation').onchange=()=>this.options()
     for(const id of ['phrase','level','choice'])$(id).oninput=()=>this.preview()
-    $('menu').onclick=()=>this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}))
     $('refresh').onclick=()=>this.refresh()
     $('undo').onclick=()=>this.reset()
     $('vocab').oninput=$('fallback').onchange=()=>this.validate()
